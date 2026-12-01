@@ -571,6 +571,19 @@ model MonitoringEvent {
   @@index([guildId, type, createdAt])
 }
 
+/// Point de reprise d'un salon de monitoring dont les messages doivent arriver au site (ventes, factures) :
+/// identifiant du dernier message dont TOUS les envois ont ete acquittes (voir monitoringCursorService.ts).
+/// Au demarrage, le bot relit ce qui suit ce message pour rattraper ce qu'une coupure lui a fait manquer.
+/// `lastMessageId` est un identifiant Discord (snowflake) : il se compare en nombres, jamais en texte.
+model MonitoringCursor {
+  guildId       String
+  channelId     String
+  lastMessageId BigInt
+  updatedAt     DateTime @updatedAt
+
+  @@id([guildId, channelId])
+}
+
 /// Un coffre physique d'entreprise, identifie par la position stable du coffre lui-meme
 /// (`targetPosition` du log SAFE, pas `position` qui est celle du joueur au moment de
 /// l'action). Assomption a verifier en conditions reelles : le meme coffre physique emet-il
