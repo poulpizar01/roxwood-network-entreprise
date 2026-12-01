@@ -77,7 +77,7 @@ function nextAttemptDelayMs(attempts: number): number {
   return minutes * 60 * 1000;
 }
 
-type DeliveryResult = { ok: true } | { ok: false; retryable: boolean; error: string };
+type DeliveryResult = { ok: true } | { ok: false; retryable: boolean; error: string; status?: number };
 
 /**
  * Signe et tente un unique POST JSON vers un abonnement — ne lance jamais d'exception, le
@@ -100,7 +100,7 @@ async function attemptDelivery(sub: { id: string; url: string; secret: string },
     if (response.ok) return { ok: true };
     logger.warn(`Webhook ${sub.id} (${eventType}) a repondu ${response.status}`);
     const retryable = response.status === 429 || response.status >= 500;
-    return { ok: false, retryable, error: `HTTP ${response.status}` };
+    return { ok: false, retryable, error: `HTTP ${response.status}`, status: response.status };
   } catch (error) {
     logger.error(`Echec d'envoi du webhook ${sub.id} (${eventType})`, error);
     return { ok: false, retryable: true, error: error instanceof Error ? error.message : "Erreur reseau" };
@@ -114,13 +114,22 @@ async function attemptDelivery(sub: { id: string; url: string; secret: string },
  * si le site externe est injoignable au moment precis de l'envoi).
  *
  * Renvoie `true` si la livraison est REGLEE : acquittee (2xx) ou refusee pour de bon (4xx : la renvoyer
- * redonnerait la meme reponse). `false` si elle ne l'est pas encore : mise en file de relance, ou meme
- * l'ecriture en file a echoue. Le curseur de rattrapage des salons de monitoring (monitoringCursorService.ts)
+ * redonnerait la meme reponse). Exception : 401 et 403 sont des erreurs de CONFIGURATION (cle de signature fausse,
+ * acces refuse) qu'on corrige ensuite — la livraison n'est pas reglee, sinon le curseur depasserait des messages
+ * que le rattrapage pourrait encore renvoyer une fois la cle corrigee. `false` aussi si elle n'est pas encore
+ * acquittee : mise en file de relance, ou meme l'ecriture en file a echoue. Le curseur de rattrapage des salons de monitoring (monitoringCursorService.ts)
  * n'avance que sur `true`. Ne leve jamais d'exception.
  */
 async function post(sub: { id: string; url: string; secret: string }, body: string, eventType: string): Promise<boolean> {
   const result = await attemptDelivery(sub, body, eventType);
-  if (result.ok || !result.retryable) return true;
+  if (result.ok) return true;
+  if (!result.retryable) {
+    if (result.status === 401 || result.status === 403) {
+      logger.error(`Webhook ${sub.id} (${eventType}) refuse en ${result.status} : cle de signature ou acces a corriger cote site — evenement non acquitte, il sera rejoue au rattrapage`);
+      return false;
+    }
+    return true;
+  }
 
   try {
     await prisma.webhookDeliveryAttempt.create({
