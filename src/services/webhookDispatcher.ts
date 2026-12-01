@@ -112,21 +112,31 @@ async function attemptDelivery(sub: { id: string; url: string; secret: string },
  * met la livraison en file pour nouvelle tentative (voir `retryFailedDeliveries`) plutot que
  * de perdre l'evenement — a la demande explicite de l'utilisateur (risque de perte de donnees
  * si le site externe est injoignable au moment precis de l'envoi).
+ *
+ * Renvoie `true` si la livraison est REGLEE : acquittee (2xx) ou refusee pour de bon (4xx : la renvoyer
+ * redonnerait la meme reponse). `false` si elle ne l'est pas encore : mise en file de relance, ou meme
+ * l'ecriture en file a echoue. Le curseur de rattrapage des salons de monitoring (monitoringCursorService.ts)
+ * n'avance que sur `true`. Ne leve jamais d'exception.
  */
-async function post(sub: { id: string; url: string; secret: string }, body: string, eventType: string): Promise<void> {
+async function post(sub: { id: string; url: string; secret: string }, body: string, eventType: string): Promise<boolean> {
   const result = await attemptDelivery(sub, body, eventType);
-  if (result.ok || !result.retryable) return;
+  if (result.ok || !result.retryable) return true;
 
-  await prisma.webhookDeliveryAttempt.create({
-    data: {
-      subscriptionId: sub.id,
-      eventType,
-      body,
-      attempts: 1,
-      nextAttemptAt: new Date(Date.now() + nextAttemptDelayMs(1)),
-      lastError: result.error,
-    },
-  });
+  try {
+    await prisma.webhookDeliveryAttempt.create({
+      data: {
+        subscriptionId: sub.id,
+        eventType,
+        body,
+        attempts: 1,
+        nextAttemptAt: new Date(Date.now() + nextAttemptDelayMs(1)),
+        lastError: result.error,
+      },
+    });
+  } catch (error) {
+    logger.error(`Echec de mise en file de la livraison du webhook ${sub.id} (${eventType}) — evenement non garanti`, error);
+  }
+  return false;
 }
 
 /**
@@ -193,6 +203,10 @@ export function startWebhookRetryPolling(): void {
  * abonnement (timeout, 4xx/5xx, exception reseau) est logge mais n'empeche pas les autres
  * d'etre notifies, et ne fait jamais echouer l'appelant (pas de throw).
  *
+ * Renvoie `true` seulement si CHAQUE abonnement a regle sa livraison (voir `post`) ; `false` s'il y en a une
+ * pas encore acquittee, ou si aucun abonnement n'est actif (rien n'a ete envoye). Les appelants qui n'ont pas
+ * besoin de le savoir l'ignorent.
+ *
  * @param guildId - guilde d'origine de l'evenement
  * @param eventType - type d'evenement (voir `WebhookEventType`)
  * @param payload - donnees specifiques a l'evenement, serialisees telles quelles dans le body
@@ -201,12 +215,12 @@ export async function dispatchWebhook(
   guildId: string,
   eventType: WebhookEventType,
   payload: Record<string, unknown>
-): Promise<void> {
+): Promise<boolean> {
   const subscriptions = await prisma.webhookSubscription.findMany({
     where: { guildId, eventType, enabled: true },
   });
 
-  if (subscriptions.length === 0) return;
+  if (subscriptions.length === 0) return false;
 
   // `guildId` est inclus explicitement dans le corps envoye : si le recepteur utilise la
   // meme URL pour plusieurs guildes (plutot qu'une URL dediee par guilde), c'est le seul
@@ -214,7 +228,8 @@ export async function dispatchWebhook(
   // dans la requete ne permettrait de les distinguer.
   const body = JSON.stringify({ guildId, eventType, payload, sentAt: new Date().toISOString() });
 
-  await Promise.all(subscriptions.map((sub) => post(sub, body, eventType)));
+  const reglees = await Promise.all(subscriptions.map((sub) => post(sub, body, eventType)));
+  return reglees.every(Boolean);
 }
 
 /**
