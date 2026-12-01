@@ -5,6 +5,7 @@ import { refreshAllPanelsAcrossGuilds } from "../services/panelService.js";
 import { refreshAllRecruitmentStatusMessages } from "../services/recruitmentLogService.js";
 import { startSheetSyncPolling } from "../services/sheetSyncService.js";
 import { startWebhookRetryPolling } from "../services/webhookDispatcher.js";
+import { demarrerRattrapage } from "../services/monitoringReplayService.js";
 import { runRetentionJob, startRetentionPolling } from "../services/retentionService.js";
 import { logger } from "../utils/logger.js";
 
@@ -59,6 +60,10 @@ export async function onReady(readyClient: Client<true>): Promise<void> {
 
   startWebhookRetryPolling();
   logger.info("Sondage des livraisons webhook a reessayer demarre");
+
+  // Apres le sondage des relances (un envoi qui echoue pendant le rattrapage y est mis en file)
+  demarrerRattrapage(readyClient);
+  logger.info("Rattrapage des salons de ventes et de factures lance");
 
   runRetentionJob().catch((error) => logger.error("Echec de la premiere purge de retention au demarrage", error));
   startRetentionPolling();

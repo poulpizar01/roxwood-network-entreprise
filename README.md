@@ -121,6 +121,15 @@ Effets automatiques :
 
 Tout log reçu (que le texte libre de sa description ait pu être parsé ou non) est conservé en base (`MonitoringEvent`) et jamais perdu — un format de description inattendu désactive juste l'effet automatique correspondant (avertissement loggé), le reste continue de fonctionner.
 
+**Rattrapage après une coupure (ventes et factures).** Un message posté pendant que le bot est éteint (ou déconnecté de Discord) n'est jamais relu par Discord. Pour ne pas perdre de vente ni de paiement, chaque salon **Vente run** et **Facture** a un **curseur** (`MonitoringCursor`) : l'identifiant du dernier message dont **tous** les envois ont été acquittés par le site (réponse 2xx, ou refus 4xx définitif). Au démarrage et à chaque reconnexion complète à Discord (`monitoringReplayService.ts`), le bot relit ce qui suit le curseur, du plus ancien au plus récent, et le renvoie.
+- **Le curseur n'avance qu'après l'acquittement**, jamais avant : un crash entre l'envoi et l'écriture du curseur rejoue le message (doublon), il ne le perd pas. Le site écarte un log déjà reçu (identifiant calculé sur l'heure du log, `logTimestamp`) — **déployer le site avant le bot**.
+- Un message dont un envoi n'est pas acquitté (site en panne, mise en file de relance, aucun abonnement actif) fige le curseur avant lui ; les suivants sont quand même envoyés, et rejoués au prochain démarrage. Après 3 échecs de suite, le rattrapage s'arrête (site injoignable) et reprend au même point au démarrage suivant.
+- Les messages de plus de **3 jours** sont sautés (le site daterait mal un log plus vieux) : un journal `WARN` le dit. Un embed sans horodatage n'est jamais rejoué.
+- Premier démarrage d'un salon : le curseur est posé sur son dernier message, rien n'est rejoué. Un salon reconfiguré ou retiré perd son curseur.
+- Le bot a besoin des droits Discord **« Voir le salon » et « Voir l'historique des messages »** sur ces salons ; sinon une erreur le dit et rien n'est rattrapé.
+- Les salons service, coffre et recrutement n'ont pas de curseur : leurs effets de bord (rôle « en service », registre du coffre) ne se rejouent pas sans risque.
+- Tests du cœur (ordre, curseur, échecs, âge) : `npm test`.
+
 **Purge automatique** (`src/services/retentionService.ts`) : les `MonitoringEvent` de plus de 90 jours et les pièces jointes de candidature (`RecruitmentAttachment`) rattachées à un ticket **fermé** depuis plus de 30 jours sont supprimés automatiquement, une fois au démarrage puis toutes les 24h. Les candidatures **acceptées** ne sont jamais concernées tant que leur salon reste ouvert (déplacé vers une autre catégorie plutôt que supprimé à l'acceptation) : leurs pièces jointes sont conservées indéfiniment, seules les candidatures refusées (marquées closes immédiatement) ou les tickets réellement fermés entrent dans la fenêtre des 30 jours. Le ledger de coffre (`MonitoringSafeMovement`) n'est volontairement pas concerné : le stock courant est calculé en sommant l'historique, en purger supprimerait des mouvements sans figer de solde de report.
 
 ### Sécurité des webhooks sortants

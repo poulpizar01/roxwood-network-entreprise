@@ -8,6 +8,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { deleteStoredImage, storeImage } from "../utils/imageAttachment.js";
+import { supprimerCurseur } from "./monitoringCursorService.js";
 
 /**
  * Ce service centralise la lecture/ecriture de la configuration par serveur (`GuildConfig`)
@@ -306,6 +307,9 @@ export async function setMonitoringChannel(
   channelId: string
 ): Promise<GuildConfigWithCategories> {
   await ensureGuildConfig(guildId);
+  // salon change : l'ancien curseur ne vaut plus rien pour le nouveau
+  const avant = await prisma.monitoringChannelConfig.findUnique({ where: { guildId_type: { guildId, type } } });
+  if (avant && avant.channelId !== channelId) await supprimerCurseur(guildId, avant.channelId);
   await prisma.monitoringChannelConfig.upsert({
     where: { guildId_type: { guildId, type } },
     create: { guildId, type, channelId },
@@ -317,6 +321,8 @@ export async function setMonitoringChannel(
 /** Retire le salon surveille pour un type de log de monitoring donne. */
 export async function clearMonitoringChannel(guildId: string, type: MonitoringLogType): Promise<GuildConfigWithCategories> {
   await ensureGuildConfig(guildId);
+  const avant = await prisma.monitoringChannelConfig.findUnique({ where: { guildId_type: { guildId, type } } });
+  if (avant) await supprimerCurseur(guildId, avant.channelId);
   await prisma.monitoringChannelConfig.deleteMany({ where: { guildId, type } });
   return refresh(guildId);
 }
