@@ -62,9 +62,12 @@ export function parseSafe(description: string): SafeParseResult | null {
   return null;
 }
 
-/** "paiement d'une facture de {montant} (taxes {pct}%) par {nom}". */
+/**
+ * "paiement d'une facture de {montant} (taxes {pct}%) par {nom}" (facture a un particulier) /
+ * "paiement d'une facture d'entreprise de {montant} ..." (facture a une autre entreprise, champs toJobId/toJobName).
+ */
 export function parseInvoice(description: string): InvoiceParseResult | null {
-  const match = /^paiement d'une facture de (\d+) \(taxes (\d+)%\) par (.+)$/.exec(description);
+  const match = /^paiement d'une facture(?: d'entreprise)? de (\d+) \(taxes (\d+)%\) par (.+)$/.exec(description);
   if (!match) return null;
   return { amount: Number(match[1]), taxPercent: Number(match[2]), payerName: match[3].trim() };
 }
