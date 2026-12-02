@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Politique de Confidentialité — Roxwood Network Entreprise (bot Discord)</title>
+<style>
+  :root {
+    --bg: #15171c;
+    --panel: #1c1f27;
+    --border: #2a2e38;
+    --text: #e4e6eb;
+    --muted: #9aa0ab;
+    --accent: #7c9eff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 48px 24px 96px; }
+  header { margin-bottom: 40px; }
+  h1 { font-size: 1.8rem; margin: 0 0 8px; }
+  .updated { color: var(--muted); font-size: 0.9rem; }
+  h2 {
+    font-size: 1.15rem;
+    margin: 40px 0 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    color: var(--accent);
+  }
+  p, li { color: var(--text); }
+  ul { padding-left: 20px; }
+  li { margin-bottom: 6px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin: 16px 0;
+  }
+  .muted { color: var(--muted); font-size: 0.92rem; }
+  code {
+    background: #262a34;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 0.88em;
+  }
+  a { color: var(--accent); }
+  footer { margin-top: 56px; color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--border); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Politique de Confidentialité</h1>
+    <p class="muted">Bot Discord <strong>Roxwood Network Entreprise</strong></p>
+    <p class="updated">Dernière mise à jour : 18 novembre 2026</p>
+  </header>
+
+  <p>Cette page décrit les données que le bot Discord <strong>Roxwood Network Entreprise</strong> consulte et conserve dans le cadre de son fonctionnement sur les serveurs Discord qui l'invitent. Le bot est une sur-couche à Ticket Tool pour la gestion de recrutements, de commandes de service client, de demandes d'absence et de monitoring interne, à usage de serveurs de jeu de rôle.</p>
+
+  <h2>1. Qui gère ces données</h2>
+  <p>Les données sont collectées et conservées par les administrateurs du serveur Discord qui a invité le bot, pour leur propre usage interne (gestion du serveur). Aucune donnée n'est vendue ni partagée avec des tiers à des fins commerciales.</p>
+
+  <h2>2. Données consultées via les intentions privilégiées Discord</h2>
+  <div class="card">
+    <p><strong>Contenu des messages (Message Content Intent)</strong></p>
+    <p class="muted">Utilisé pour :</p>
+    <ul>
+      <li>Détecter la première réponse d'un membre du staff dans un ticket (calcul de temps de réponse, statistiques internes).</li>
+      <li>Récupérer les pièces jointes (images/documents) qu'un candidat envoie dans son salon de ticket après avoir rempli le formulaire de candidature, afin de les joindre à sa candidature.</li>
+    </ul>
+    <p class="muted">Le contenu des messages n'est jamais stocké en base de données. Pour les pièces jointes qu'un candidat envoie pour sa candidature, seules des métadonnées (nom de fichier, URL CDN) sont conservées en base — jamais les octets de l'image elle-même (voir section 3).</p>
+  </div>
+  <div class="card">
+    <p><strong>Membres du serveur (Server Members Intent)</strong></p>
+    <p class="muted">Utilisé pour résoudre les rôles d'un membre (vérifier s'il appartient à une équipe de gestion autorisée à utiliser certains boutons) et afficher son pseudo sur les factures générées. Aucune liste de membres, rôle ou pseudo n'est stocké en base de données ; ces informations sont lues à la demande, au moment de l'action, puis jamais conservées.</p>
+  </div>
+
+  <h2>3. Données conservées en base de données</h2>
+  <p>Le bot conserve, dans une base de données PostgreSQL privée hébergée par l'opérateur du bot, uniquement les données nécessaires au fonctionnement des fonctionnalités activées par le serveur :</p>
+  <ul>
+    <li><strong>Configuration du serveur</strong> : salons, catégories et rôles choisis par le staff dans le panneau d'administration.</li>
+    <li><strong>Candidatures de recrutement</strong> : identifiant Discord du candidat, réponses au formulaire de candidature, statut du dossier. Pour les pièces jointes envoyées par le candidat, seules des métadonnées sont conservées en base (nom de fichier, URL) ; les images elles-mêmes sont hébergées sur un CDN externe en production — jamais stockées sur le disque du bot en production, cette modalité étant réservée à l'environnement de développement/test de l'opérateur.</li>
+    <li><strong>Commandes de service client</strong> : identifiant du ticket, articles commandés, réponses aux champs personnalisés, statut de paiement/livraison — utilisés pour générer les factures.</li>
+    <li><strong>Demandes d'absence</strong> : identifiant Discord du demandeur, dates, motif, statut de validation.</li>
+    <li><strong>Logs de monitoring interne</strong> (optionnel, si activé par le serveur) : événements relayés par un script tiers du jeu (prise de service, mouvements de coffre, ventes), associés à un identifiant Discord quand disponible.</li>
+  </ul>
+  <p class="muted">Ces données sont liées au serveur Discord (<code>guildId</code>) qui les a générées et ne sont jamais partagées entre serveurs différents utilisant le bot.</p>
+
+  <h2>4. Partage avec des services externes</h2>
+  <p>Le bot peut envoyer des données à des URL externes <strong>configurées explicitement par le staff du serveur</strong> (webhooks sortants, ex. vers un site ou un tableur), uniquement pour les événements que le staff a choisi d'abonner. Ces envois sont signés et ne concernent que les données propres à l'événement déclenché (candidature, commande, absence...). Le bot n'envoie aucune donnée à un service tiers non configuré par le staff.</p>
+  <p>Les images (photos de candidature, photos d'articles du catalogue) sont stockées sur un CDN accessible publiquement par URL (nécessaire pour leur affichage dans Discord), ou localement en environnement de développement.</p>
+
+  <h2>5. Apprentissage automatique / IA</h2>
+  <p>Aucune donnée collectée par le bot (contenu de messages, réponses de formulaire, pièces jointes) n'est utilisée pour entraîner un modèle de machine learning ou d'intelligence artificielle.</p>
+
+  <h2>6. Durée de conservation et suppression</h2>
+  <p>Les données sont conservées tant que le serveur utilise le bot. Un administrateur du serveur peut demander la suppression des données le concernant en contactant le staff du serveur Discord concerné, qui transmettra la demande à l'opérateur du bot.</p>
+
+  <h2>7. Contact</h2>
+  <p>Pour toute question relative à cette politique ou à vos données, contactez Roxwood Network, à l'origine du développement du bot, via <a href="https://roxwood-network.fbfa.fr/" target="_blank" rel="noopener">roxwood-network.fbfa.fr</a>.</p>
+
+  <footer>
+    Roxwood Network Entreprise — bot Discord interne, développé pour des serveurs de jeu de rôle.
+  </footer>
+</div>
+</body>
+</html>
