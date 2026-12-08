@@ -126,8 +126,15 @@ export async function addAttachments(
   await Promise.all(
     created.map(async (row, i) => {
       const file = files[i];
-      const stored = await storeImage(`recruitment-attachments/${row.id}`, file.data, { contentType: file.contentType, name: file.filename });
-      await prisma.recruitmentAttachment.update({ where: { id: row.id }, data: { imageUrl: stored.url } });
+      try {
+        const stored = await storeImage(`recruitment-attachments/${row.id}`, file.data, { contentType: file.contentType, name: file.filename });
+        await prisma.recruitmentAttachment.update({ where: { id: row.id }, data: { imageUrl: stored.url } });
+      } catch (error) {
+        // Evite une ligne orpheline (imageUrl jamais renseigne) qui ferait croire a un succes
+        // au prochain clic du candidat sur "J'ai termine" (voir handleRecruitmentFinishAttachments).
+        await prisma.recruitmentAttachment.delete({ where: { id: row.id } }).catch(() => {});
+        throw error;
+      }
     })
   );
   await dispatchRecruitmentUpdated(ticketId);
