@@ -25,7 +25,8 @@ COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
 COPY --from=builder /app/dist ./dist
 COPY docker/entrypoint.sh ./entrypoint.sh
-RUN chmod +x ./entrypoint.sh && addgroup -S bot && adduser -S bot -G bot
+RUN chmod +x ./entrypoint.sh && addgroup -S bot && adduser -S bot -G bot \
+  && mkdir -p /app/data && chown bot:bot /app/data
 USER bot
 
 ENTRYPOINT ["./entrypoint.sh"]
