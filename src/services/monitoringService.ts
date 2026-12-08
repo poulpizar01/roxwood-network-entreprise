@@ -106,7 +106,7 @@ async function traiterEmbeds(message: Message<true>, { config, channelConfig }: 
   // perdre silencieusement les evenements suivants et de desynchroniser les effets de bord
   // (ex: le role "en service" se retrouve retire par le dernier embed traite au lieu du
   // dernier evenement reellement survenu).
-  for (const embed of message.embeds) {
+  for (const [embedIndex, embed] of message.embeds.entries()) {
     const description = embed.description ?? "";
     const fields = Object.fromEntries(embed.fields.map((f) => [f.name, f.value]));
     // Horodatage reel du log FiveM (affiche en bas de l'embed), distinct de l'heure d'envoi du webhook (sentAt,
@@ -146,6 +146,9 @@ async function traiterEmbeds(message: Message<true>, { config, channelConfig }: 
     const acquitte = await dispatchWebhook(message.guildId, WEBHOOK_EVENT_BY_TYPE[channelConfig.type], {
       ...fields,
       description,
+      // Identite stable du log (meme message, meme rang = memes valeurs au rejeu) : le site s'en sert pour distinguer deux logs identiques a la seconde.
+      messageId: message.id,
+      embedIndex,
       parsed: parsed ? { ...parsed, ...sideEffectExtra } : null,
     });
     envoye = true;
