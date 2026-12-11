@@ -216,7 +216,7 @@ export async function setPanelChannel(guildId: string, channelId: string): Promi
 /**
  * Definit (remplace entierement) les roles autorises a accepter/refuser les demandes
  * d'absence, a partir d'une selection multiple (RoleSelectMenu Discord, 0 a 25 roles).
- * Liste vide = personne configure (equivalent de l'ancien "retirer").
+ * Liste vide = personne configure (equivalent de "retirer").
  */
 export async function setAbsenceApproverRoles(guildId: string, roleIds: string[]): Promise<GuildConfigWithCategories> {
   await ensureGuildConfig(guildId);
@@ -262,9 +262,8 @@ export function getCategoryType(
 
 /**
  * Indique si au moins un des roles donnes (typiquement ceux d'un membre) fait partie des
- * roles de gestion de la categorie d'un ticket donne. Remplace l'ancien `isStaffMember`
- * (role staff global) : la gestion est desormais scopee par categorie de ticket, chaque
- * categorie ayant sa propre equipe.
+ * roles de gestion de la categorie d'un ticket donne. La gestion est scopee par
+ * categorie de ticket, chaque categorie ayant sa propre equipe (pas de role staff global).
  */
 export function isTicketManager(
   config: GuildConfigWithCategories | null,

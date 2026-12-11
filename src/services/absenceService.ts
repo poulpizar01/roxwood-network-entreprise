@@ -4,8 +4,8 @@ import { dispatchWebhook } from "./webhookDispatcher.js";
 import { logger } from "../utils/logger.js";
 
 /**
- * Service dedie aux demandes d'absence : declarees par un membre via le panneau
- * ("Absences" -> "Declarer une absence"), validees ensuite par le role approbateur
+ * Service dedie aux demandes d'absence : declarees par un membre via la commande `/absence`
+ * (voir `commands/absence.ts`), validees ensuite par le role approbateur
  * configure (voir `guildConfigService.isAbsenceApprover`).
  */
 

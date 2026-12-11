@@ -5,10 +5,9 @@ import { refreshRootPanelMessage } from "../services/panelService.js";
 
 /**
  * `/config` : commande d'administration (reservee `ManageGuild`). La majorite des reglages
- * (categories de tickets, roles de gestion, catalogue, recrutement...) se font desormais via
- * le panneau par boutons (voir `panelService.ts`, `interactionCreate.ts` prefixe `panel:`) —
- * `set-panel-channel` designe justement le salon qui l'accueille. Seuls les reglages pas
- * encore migres vers le panneau restent des commandes slash pour cette phase.
+ * (categories de tickets, roles de gestion, catalogue, recrutement...) se font via le
+ * panneau par boutons (voir `panelService.ts`, `interactionCreate.ts` prefixe `panel:`) ;
+ * `set-panel-channel` designe le salon qui l'accueille et est la seule sous-commande.
  */
 export const configCommand: Command = {
   data: new SlashCommandBuilder()

@@ -52,7 +52,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   });
 }
 
-/** Une seule fois au demarrage : enregistre les commandes slash et lance le job d'escalade. */
+/** Une seule fois au demarrage : enregistre les commandes slash, rafraichit les panneaux et lance les jobs de fond (rattrapage du monitoring, synchros Sheets, purge). */
 client.once(Events.ClientReady, onReady);
 /** Le bot quitte / rejoint une guilde : date de depart enregistree, purge differee de 30 jours. */
 client.on(Events.GuildDelete, onGuildDelete);
@@ -63,7 +63,7 @@ client.on(Events.ChannelCreate, onChannelCreate);
 client.on(Events.ChannelDelete, onChannelDelete);
 /** Canal modifie (ex: renomme) : signal secondaire de fermeture d'un ticket suivi. */
 client.on(Events.ChannelUpdate, onChannelUpdate);
-/** Nouveau message : suivi d'activite/1ere reponse staff, reponses automatiques. */
+/** Nouveau message : salons de monitoring, detection de la 1ere reponse staff, nettoyage des messages de bots. */
 client.on(Events.MessageCreate, onMessageCreate);
 /** Reaction ajoutee : la poubelle sur un message dedie du panneau le supprime. */
 client.on(Events.MessageReactionAdd, onMessageReactionAdd);

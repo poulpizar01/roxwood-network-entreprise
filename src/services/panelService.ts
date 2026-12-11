@@ -155,7 +155,7 @@ export async function buildTicketsPanelEmbed(guildId: string): Promise<EmbedBuil
 
 /**
  * Boutons du message dedie "Tickets" : gestion des roles (la categorie de chaque type se
- * definit desormais directement depuis les messages "Service client"/"Recrutement", via
+ * definit depuis les messages "Service client"/"Recrutement", via
  * un bouton Definir/Retirer la categorie — meme principe que le bouton ouvrir/fermer les
  * recrutements), plus deux boutons qui ouvrent ces messages dedies imbriques.
  */
@@ -246,7 +246,7 @@ export function packCatalogFields(blocks: string[], maxFields = 4, limit = 1000)
 
 /**
  * Embed du message dedie "Service client" : categorie mappee et catalogue actif (nom, prix,
- * photo configuree ou non, champs client). Remplace entierement `/catalog list`/`view`.
+ * photo configuree ou non, champs client). 
  */
 export async function buildServicePanelEmbed(guildId: string): Promise<EmbedBuilder> {
   const config = await getGuildConfig(guildId);
@@ -293,7 +293,7 @@ export async function buildServicePanelEmbed(guildId: string): Promise<EmbedBuil
  * le meme mecanisme d'upload que la photo d'un article) sur la meme ligne ; gestion des
  * articles (ajout/retrait/photo/poids) et de leurs champs. Les webhooks sortants ne se gerent
  * plus ici : voir le panneau "Monitoring", point unique de gestion pour tous les types
- * d'evenements. Remplace entierement `/catalog add`/`remove`/`field-add`/`field-remove`.
+ * d'evenements. 
  */
 export function buildServicePanelRows(categoryId: string | null, bannerConfigured: boolean): ActionRowBuilder<ButtonBuilder>[] {
   const categoryRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -326,8 +326,7 @@ export function buildServicePanelRows(categoryId: string | null, bannerConfigure
 /**
  * Embed du message dedie "Recrutement" : categorie mappee, etat (ouvert/ferme), salon de suivi
  * des candidatures et questions du formulaire (configurees par le staff, ou les 5 questions
- * par defaut si aucune n'est configuree). Remplace entierement `/recruitment status` et
- * `/config set-recruitment-channel`.
+ * par defaut si aucune n'est configuree).
  */
 export async function buildRecruitmentPanelEmbed(guildId: string): Promise<EmbedBuilder> {
   const config = await getGuildConfig(guildId);

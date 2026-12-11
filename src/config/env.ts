@@ -13,9 +13,10 @@ const envSchema = z.object({
   DEV_GUILD_ID: z.string().optional(),
   /**
    * Token du CDN de stockage d'images (storage.fbfa.fr) — uniquement present en production.
-   * Sa seule presence/absence decide du mode de stockage des images (voir `imageStorage.ts`) :
-   * present -> upload vers le CDN, URL stockee en base ; absent (dev local) -> octets stockes
-   * directement en base comme avant, aucune tentative d'appel au CDN.
+   * Sa seule presence/absence decide du mode de stockage des images (voir `storeImage` dans
+   * `imageAttachment.ts`) : present -> upload vers le CDN, URL stockee en base ; absent (dev
+   * local) -> fichier ecrit sur disque dans `data/dev-images/` (voir `localImageStorage.ts`),
+   * aucune tentative d'appel au CDN.
    */
   CDN_TOKEN: z.string().optional(),
   NODE_ENV: z.string().optional(),

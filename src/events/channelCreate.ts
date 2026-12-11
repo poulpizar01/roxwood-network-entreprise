@@ -37,7 +37,7 @@ async function postRecruitmentIntro(channel: NonThreadGuildBasedChannel): Promis
 
 /**
  * Poste le message affiche a la place du formulaire quand les recrutements sont fermes
- * (`GuildConfig.recruitmentOpen === false`, voir `/config set-recruitment-open`).
+ * (`GuildConfig.recruitmentOpen === false`, bouton ouvrir/fermer du message "Recrutement" du panneau, voir `setRecruitmentOpen`).
  */
 async function postRecruitmentClosed(channel: NonThreadGuildBasedChannel): Promise<void> {
   if (!channel.isTextBased()) return;

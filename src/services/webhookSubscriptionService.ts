@@ -3,10 +3,9 @@ import { prisma } from "../db/prisma.js";
 import type { WebhookEventType } from "./webhookDispatcher.js";
 
 /**
- * Gestion des abonnements webhook sortants (`WebhookSubscription`) — jusqu'ici cette table
- * n'etait lue que par `webhookDispatcher.ts`, sans aucune commande/UI pour en creer :
- * ce service comble ce manque pour que l'utilisateur (sans acces direct a la base) puisse
- * en gerer depuis le panneau (voir "Monitoring" -> "Ajouter/Retirer un webhook").
+ * Gestion des abonnements webhook sortants (`WebhookSubscription`) — `webhookDispatcher.ts`
+ * les lit pour l'envoi ; ce service permet de les gerer depuis le panneau
+ * (voir "Monitoring" -> "Ajouter/Retirer un webhook"), sans acces direct a la base.
  */
 
 /**

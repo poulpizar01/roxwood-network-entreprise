@@ -297,25 +297,3 @@ export async function dispatchToSubscription(
   const body = JSON.stringify({ guildId, eventType: sub.eventType, label: sub.label, payload, sentAt: new Date().toISOString() });
   return post(sub, body, sub.eventType);
 }
-
-/**
- * Envoie un contenu libre a **un seul** abonnement "custom" choisi explicitement par le staff
- * (pas de fanout par type — plusieurs abonnements custom d'une meme guilde, ex: un par Google
- * Sheet, doivent pouvoir recevoir des contenus completement differents sans se marcher dessus).
- * Retourne `false` sans rien envoyer si l'abonnement n'existe pas/plus ou n'appartient pas a
- * cette guilde (verification d'isolation, meme raisonnement que `dispatchWebhook`). Pour un
- * envoi ponctuel ; si plusieurs evenements doivent partir vers le meme abonnement de suite,
- * preferer `findActiveSubscription` + `dispatchToSubscription` pour ne charger l'abonnement
- * qu'une seule fois.
- */
-export async function dispatchCustomWebhook(
-  guildId: string,
-  subscriptionId: string,
-  payload: Record<string, unknown>
-): Promise<boolean> {
-  const sub = await findActiveSubscription(guildId, subscriptionId);
-  if (!sub) return false;
-
-  await dispatchToSubscription(sub, guildId, payload);
-  return true;
-}

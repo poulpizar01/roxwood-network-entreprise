@@ -28,7 +28,7 @@ model GuildConfig {
   panelChannelId                String?
   /// Roles autorises a accepter/refuser une demande d'absence (boutons du message de suivi
   /// dans `absenceReviewChannelId`). Plusieurs roles possibles (ex: plusieurs paliers de
-  /// management). Vide = personne configure, le bouton "Declarer une absence" reste desactive.
+  /// management). Vide = personne configure, la commande `/absence` refuse les declarations.
   absenceApproverRoleIds        String[] @default([])
   /// Salon dedie ou sont postees les demandes d'absence pour validation staff — separe du
   /// salon panneau, meme logique que `recruitmentLogChannelId`. `null` = pas configure.
@@ -96,7 +96,7 @@ model GuildConfig {
 /// Associe une categorie Discord a un type de ticket ET a ses roles de gestion. Une categorie
 /// absente de cette table n'est pas suivie par le bot (les autres boutons du panel Ticket
 /// Tool restent geres par Ticket Tool seul, hors perimetre). `managerRoleIds` remplace
-/// l'ancien role staff global unique : chaque categorie a sa propre equipe (ex: role RH pour
+/// un role staff global unique : chaque categorie a sa propre equipe (ex: role RH pour
 /// une categorie Candidatures, role Vente pour une categorie Boutique).
 model TicketCategoryConfig {
   id             String     @id @default(cuid())
@@ -155,9 +155,8 @@ model WebhookSubscription {
   guildId   String
   /// Type d'evenement declencheur (ex: "monitoring.duty", "absence.updated"). Les abonnements
   /// "personnalises" (voir `label`) utilisent tous la valeur fixe "custom" : jamais declenches
-  /// par un evenement integre du bot, seulement envoyes a la demande du staff
-  /// (`dispatchCustomWebhook`) ou automatiquement par une synchronisation de Google Sheet
-  /// liee (voir `SheetSync`), donc pas besoin d'un type dedie par abonnement.
+  /// par un evenement integre du bot, seulement envoyes automatiquement par une
+  /// synchronisation de Google Sheet liee (voir `SheetSync`), donc pas besoin d'un type dedie par abonnement.
   eventType String
   /// Libelle libre, utilise uniquement par les abonnements "custom" pour les distinguer entre
   /// eux (ex: "Ventes formation", "Villas") quand plusieurs pointent vers des recepteurs
@@ -168,6 +167,8 @@ model WebhookSubscription {
   url       String
   /// Secret utilise pour signer le corps de la requete (header X-Signature-256).
   secret    String
+  /// Reserve : aucune interface ne le passe a `false` aujourd'hui. Mis a `false` en base, il
+  /// suspend les envois (le dispatcher ignore l'abonnement) sans le supprimer.
   enabled   Boolean  @default(true)
   createdAt DateTime @default(now())
 
@@ -222,9 +223,12 @@ model SheetSync {
   /// n'a au plus qu'une seule synchronisation active (relation 1:1).
   subscriptionId String   @unique
   /// Nombre de lignes de donnees deja envoyees (hors ligne d'en-tetes), pour ne transmettre au
-  /// prochain sondage que celles ajoutees depuis. Initialise au nombre de lignes deja presentes
-  /// au moment de la creation — on ne renvoie jamais l'historique existant du Sheet.
+  /// prochain sondage que celles ajoutees depuis. A la creation, l'historique deja present dans
+  /// le Sheet est envoye, puis `lastRowCount` prend le nombre de lignes reellement livrees ;
+  /// au sondage il n'avance que des lignes livrees (une ligne en echec sera retentee).
   lastRowCount   Int      @default(0)
+  /// `false` pendant l'envoi initial de l'historique (le sondage ignore la synchro), passe a
+  /// `true` une fois cet envoi termine ; seules les synchros actives sont sondees.
   enabled        Boolean  @default(true)
   createdAt      DateTime @default(now())
 
@@ -333,7 +337,7 @@ enum RecruitmentFieldStyle {
   PARAGRAPH
 }
 
-/// Article du catalogue configure par le staff (`/catalog`) : ce que le client peut
+/// Article du catalogue configure par le staff (panneau, message "Service client") : ce que le client peut
 /// commander lui-meme dans un ticket SERVICE. Chaque article peut definir ses propres
 /// champs a remplir par le client (`fields`), pour s'adapter a des produits/services
 /// tres differents (ex: location de salle vs commande de menus).
@@ -503,8 +507,7 @@ enum PanelMessageKey {
   MONITORING
 }
 
-/// Demande d'absence declaree par un membre via le panneau ("Absences" -> "Declarer une
-/// absence"), validee ensuite par le role approbateur configure, dans le salon de suivi
+/// Demande d'absence declaree par un membre via la commande `/absence`, validee ensuite par le role approbateur configure, dans le salon de suivi
 /// dedie (message edite en place a la resolution — meme principe que le suivi de candidature).
 model AbsenceRequest {
   id          String        @id @default(cuid())

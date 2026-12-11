@@ -623,7 +623,7 @@ async function handleRecruitmentSetStatus(interaction: Interaction, ticketId: st
 }
 
 /**
- * Marque le ticket comme clôturé côté suivi (statut CLOSED, arrête l'escalade et les stats
+ * Marque le ticket comme clôturé côté suivi (statut CLOSED, sort le ticket des stats
  * "ouverts") quand une candidature passe à REFUSÉ, et invite le staff à fermer le salon
  * cote Ticket Tool. Fermeture reellement automatisee testee et abandonnee : ni `channel.send`
  * (le bot) ni un message via webhook de salon ne declenchent le `$close` de Ticket Tool —
@@ -849,8 +849,8 @@ async function handleOrderSubmitItem(interaction: Interaction, catalogItemId: st
 async function handleOrderAddMore(interaction: Interaction, staffTicketId?: string): Promise<void> {
   if (!interaction.isButton()) return;
 
-  // `order:staff-add:<ticketId>` (message de suivi) : staff uniquement. L'ancien `order:add-more`,
-  // encore present sur les messages deja postes, est route ici avec les memes gardes.
+  // `order:staff-add:<ticketId>` (message de suivi) : staff uniquement. `order:add-more` (message client)
+  // est aussi route ici avec les memes gardes.
   const ticket = staffTicketId ? await getGuildTicketById(interaction, staffTicketId) : await getTicketByChannel(interaction.channelId);
   if (!ticket || ticket.type !== "SERVICE") {
     await interaction.reply({ content: "Ce salon n'est pas rattaché à une commande.", ephemeral: true });
@@ -982,7 +982,7 @@ async function handleOrderSetStatus(interaction: Interaction, ticketId: string):
 /**
  * Clic sur "Marquer payée" (message de suivi d'une commande) : bascule le paiement a PAID
  * et genere/poste automatiquement la facture. Reserve aux gestionnaires de la categorie du
- * ticket. `deferReply` : le rendu de l'image (canvas) + son upload peuvent depasser le delai
+ * ticket. `deferReply` : la construction de la facture (embed + image de bannière) et son envoi peuvent depasser le delai
  * de 3s avant lequel Discord attend une premiere reponse a l'interaction.
  */
 async function handleOrderMarkPaid(interaction: Interaction, ticketId: string): Promise<void> {
@@ -1031,7 +1031,7 @@ async function handleOrderMarkPaid(interaction: Interaction, ticketId: string): 
 }
 
 /**
- * Clic sur "Facture" (message de suivi d'une commande) : regenere/renvoie l'image de
+ * Clic sur "Facture" (message de suivi d'une commande) : regenere/renvoie l'embed de
  * facture sans changer le statut de paiement. Reserve aux gestionnaires de la categorie du ticket.
  */
 async function handleOrderInvoiceButton(interaction: Interaction, ticketId: string): Promise<void> {

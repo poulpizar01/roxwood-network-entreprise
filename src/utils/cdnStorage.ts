@@ -3,7 +3,7 @@ import { logger } from "./logger.js";
 
 /**
  * Client minimal pour le CDN de stockage d'images (storage.fbfa.fr) — production uniquement,
- * voir `imageStorage.ts` pour le point de decision dev/prod. Pas de dependance HTTP externe,
+ * voir `storeImage` (`imageAttachment.ts`) pour le point de decision dev/prod. Pas de dependance HTTP externe,
  * juste `fetch` (deja utilise partout ailleurs dans le bot pour les appels sortants).
  */
 
@@ -11,7 +11,7 @@ const CDN_BASE_URL = "https://storage.fbfa.fr";
 /** Meme delai que les autres appels reseau du bot (voir `imageAttachment.ts`). */
 const CDN_TIMEOUT_MS = 10_000;
 
-/** `true` si un token CDN est configure — decide si le bot est en mode "stockage CDN" (prod) ou "octets en base" (dev, voir `imageStorage.ts`). */
+/** `true` si un token CDN est configure — decide si le bot est en mode "stockage CDN" (prod) ou "fichiers sur disque" (dev, `data/dev-images/`, voir `storeImage` dans `imageAttachment.ts`). */
 export function isCdnEnabled(): boolean {
   return Boolean(env.CDN_TOKEN);
 }
