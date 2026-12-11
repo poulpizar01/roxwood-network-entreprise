@@ -15,20 +15,27 @@ import { logger } from "../utils/logger.js";
 const POLL_INTERVAL_MS = 5 * 60 * 1000;
 /** Delai maximum accorde a la lecture d'un Sheet avant d'abandonner cette synchronisation pour cette passe. */
 const FETCH_TIMEOUT_MS = 10_000;
+/** Taille maximale lue pour un Sheet. */
+const MAX_SHEET_BYTES = 5 * 1024 * 1024;
 
 /**
  * Convertit un lien Google Sheets classique (partage/edition, avec ou sans `#gid=`) en URL
- * d'export CSV direct. Si le format n'est pas reconnu, l'URL est renvoyee telle quelle — au cas
- * ou l'utilisateur a deja colle une URL d'export ou une autre source compatible CSV.
+ * d'export CSV direct. Seuls les liens `https://docs.google.com/spreadsheets/d/<id>` sont acceptes :
+ * le bot lit cette adresse depuis le VPS, une URL quelconque permettrait d'atteindre le reseau interne.
  */
 export function parseGoogleSheetUrl(input: string): string {
   const trimmed = input.trim();
-  const idMatch = /\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/.exec(trimmed);
-  if (!idMatch) return trimmed;
+  const idMatch = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/.exec(trimmed);
+  if (!idMatch) throw new Error("Lien non reconnu : colle un lien Google Sheets de la forme https://docs.google.com/spreadsheets/d/…");
 
   const gidMatch = /[#&?]gid=(\d+)/.exec(trimmed);
   const gid = gidMatch ? gidMatch[1] : "0";
   return `https://docs.google.com/spreadsheets/d/${idMatch[1]}/export?format=csv&gid=${gid}`;
+}
+
+/** Hotes Google autorises, pour l'URL de depart comme pour chaque redirection. */
+export function isGoogleSheetHost(url: URL): boolean {
+  return url.protocol === "https:" && (url.hostname === "docs.google.com" || url.hostname.endsWith(".googleusercontent.com"));
 }
 
 /**
@@ -96,13 +103,45 @@ function parseCsv(text: string): string[][] {
  * pour toute personne avec le lien".
  */
 export async function fetchSheetRows(csvUrl: string): Promise<string[][]> {
-  const response = await fetch(csvUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  if (!response.ok) {
-    throw new Error(
-      `Impossible de lire le Sheet (HTTP ${response.status}) — vérifie qu'il est bien partagé "Lecture" pour "Toute personne avec le lien".`
-    );
+  const failure = (detail: string) =>
+    new Error(`Impossible de lire le Sheet (${detail}) — vérifie qu'il est bien partagé "Lecture" pour "Toute personne avec le lien".`);
+  let url = new URL(csvUrl);
+  let response: Response;
+  // Redirections suivies a la main : chaque hote est controle avant la requete (Google redirige vers googleusercontent.com).
+  for (let hops = 0; ; hops++) {
+    if (!isGoogleSheetHost(url) || hops > 3) throw failure("adresse non autorisée");
+    response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
+    if (!location) break;
+    await response.body?.cancel();
+    url = new URL(location, url);
   }
-  return parseCsv(await response.text());
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw failure(`HTTP ${response.status}`);
+  }
+  // Une feuille devenue privee renvoie une page de connexion HTML en 200 : ne jamais la lire comme du CSV.
+  if (!(response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/csv")) {
+    await response.body?.cancel();
+    throw failure("réponse non CSV");
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) throw failure("réponse vide");
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_SHEET_BYTES) {
+      await reader.cancel();
+      throw failure("Sheet trop volumineux");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return parseCsv(text + decoder.decode());
 }
 
 /**
@@ -120,24 +159,32 @@ export async function fetchSheetRows(csvUrl: string): Promise<string[][]> {
 export async function createSheetSync(guildId: string, subscriptionId: string, rawSheetUrl: string) {
   const sheetUrl = parseGoogleSheetUrl(rawSheetUrl);
   const rows = await fetchSheetRows(sheetUrl);
-  const sync = await prisma.sheetSync.create({ data: { guildId, subscriptionId, sheetUrl, lastRowCount: 0 } });
+  // Desactivee tant que l'envoi initial n'est pas fini : sinon le sondage renverrait tout l'historique.
+  const sync = await prisma.sheetSync.create({ data: { guildId, subscriptionId, sheetUrl, lastRowCount: 0, enabled: false } });
 
-  if (rows.length > 1) {
-    const [headers, ...dataRows] = rows;
-    const sub = await findActiveSubscription(guildId, subscriptionId);
-    if (sub) {
-      for (const rowValues of dataRows) {
-        const payload: Record<string, string> = {};
-        headers.forEach((header, index) => {
-          if (header) payload[header] = rowValues[index] ?? "";
-        });
-        await dispatchToSubscription(sub, guildId, payload);
-      }
-    }
-    await prisma.sheetSync.update({ where: { id: sync.id }, data: { lastRowCount: dataRows.length } });
+  const [headers, ...dataRows] = rows;
+  const sub = rows.length > 1 ? await findActiveSubscription(guildId, subscriptionId) : null;
+  const sent = sub ? await sendRows(sub, guildId, headers, dataRows) : 0;
+  return prisma.sheetSync.update({ where: { id: sync.id }, data: { lastRowCount: sent, enabled: true } });
+}
+
+/** Envoie les lignes dans l'ordre et s'arrete a la premiere non reglee ; renvoie le nombre de lignes reglees. */
+async function sendRows(
+  sub: NonNullable<Awaited<ReturnType<typeof findActiveSubscription>>>,
+  guildId: string,
+  headers: string[],
+  dataRows: string[][]
+): Promise<number> {
+  let sent = 0;
+  for (const rowValues of dataRows) {
+    const payload: Record<string, string> = {};
+    headers.forEach((header, index) => {
+      if (header) payload[header] = rowValues[index] ?? "";
+    });
+    if (!(await dispatchToSubscription(sub, guildId, payload))) break;
+    sent++;
   }
-
-  return sync;
+  return sent;
 }
 
 /** Liste les synchronisations d'une guilde, avec l'abonnement cible (pour afficher son libelle). */
@@ -171,24 +218,15 @@ export async function pollAllSheetSyncs(): Promise<void> {
       const [headers, ...dataRows] = rows;
       const currentCount = dataRows.length;
 
+      let newCount = currentCount;
       if (currentCount > sync.lastRowCount) {
-        const newRows = dataRows.slice(sync.lastRowCount);
-        // Charge l'abonnement une seule fois pour tout ce lot de nouvelles lignes, plutot
-        // qu'a chaque ligne (voir `findActiveSubscription`).
         const sub = await findActiveSubscription(sync.guildId, sync.subscriptionId);
-        if (sub) {
-          for (const rowValues of newRows) {
-            const payload: Record<string, string> = {};
-            headers.forEach((header, index) => {
-              if (header) payload[header] = rowValues[index] ?? "";
-            });
-            await dispatchToSubscription(sub, sync.guildId, payload);
-          }
-        }
+        if (!sub) continue;
+        newCount = sync.lastRowCount + (await sendRows(sub, sync.guildId, headers, dataRows.slice(sync.lastRowCount)));
       }
 
-      if (currentCount !== sync.lastRowCount) {
-        await prisma.sheetSync.update({ where: { id: sync.id }, data: { lastRowCount: currentCount } });
+      if (newCount !== sync.lastRowCount) {
+        await prisma.sheetSync.update({ where: { id: sync.id }, data: { lastRowCount: newCount } });
       }
     } catch (error) {
       logger.error(`Echec de synchronisation du Sheet pour l'abonnement ${sync.subscriptionId}`, error);

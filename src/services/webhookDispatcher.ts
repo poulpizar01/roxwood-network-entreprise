@@ -71,6 +71,10 @@ const RETRY_POLL_INTERVAL_MS = 60 * 1000;
  */
 const FETCH_TIMEOUT_MS = 10_000;
 
+/** Livraisons traitees au plus par passe, et duree pendant laquelle une livraison prise en charge n'est plus reprenable. */
+const RETRY_BATCH_SIZE = 100;
+const RETRY_RESERVATION_MS = 2 * 60 * 1000;
+
 /** Delai avant la Nieme tentative : 1, 2, 4, 8... minutes, plafonne a 30 minutes. */
 function nextAttemptDelayMs(attempts: number): number {
   const minutes = Math.min(2 ** (attempts - 1), 30);
@@ -97,6 +101,7 @@ async function attemptDelivery(sub: { id: string; url: string; secret: string },
       body,
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
+    await response.body?.cancel().catch(() => undefined); // libere le socket : le corps n'est jamais lu
     if (response.ok) return { ok: true };
     logger.warn(`Webhook ${sub.id} (${eventType}) a repondu ${response.status}`);
     const retryable = response.status === 429 || response.status >= 500;
@@ -171,15 +176,27 @@ export async function retryFailedDeliveries(): Promise<void> {
   const due = await prisma.webhookDeliveryAttempt.findMany({
     where: { nextAttemptAt: { lte: new Date() } },
     include: { subscription: true },
+    orderBy: { nextAttemptAt: "asc" },
+    take: RETRY_BATCH_SIZE,
   });
+  const unreachable = new Set<string>();
 
   for (const delivery of due) {
     if (!delivery.subscription.enabled) {
       await prisma.webhookDeliveryAttempt.delete({ where: { id: delivery.id } });
       continue;
     }
+    if (unreachable.has(delivery.subscriptionId)) continue;
+
+    // Reservation : repousse l'echeance seulement si personne d'autre ne l'a deja fait (deux instances).
+    const reserved = await prisma.webhookDeliveryAttempt.updateMany({
+      where: { id: delivery.id, nextAttemptAt: delivery.nextAttemptAt },
+      data: { nextAttemptAt: new Date(Date.now() + RETRY_RESERVATION_MS) },
+    });
+    if (reserved.count === 0) continue;
 
     const result = await attemptDelivery(delivery.subscription, delivery.body, delivery.eventType);
+    if (!result.ok && result.retryable && result.status === undefined) unreachable.add(delivery.subscriptionId);
     if (result.ok) {
       await prisma.webhookDeliveryAttempt.delete({ where: { id: delivery.id } });
       logger.info(`Webhook ${delivery.subscriptionId} (${delivery.eventType}) livre apres nouvelle tentative (essai ${delivery.attempts + 1})`);
@@ -266,7 +283,7 @@ export async function findActiveSubscription(guildId: string, subscriptionId: st
 }
 
 /**
- * Envoie un contenu libre a un abonnement deja charge (pas de nouvelle recherche en base) —
+ * Envoie un contenu libre a un abonnement deja charge (pas de nouvelle recherche en base) ; renvoie `true` si la livraison est reglee (voir `post`) —
  * voir `findActiveSubscription`. Pas de fanout par type : un seul abonnement cible, meme
  * raisonnement que `dispatchWebhook` mais pour un seul destinataire choisi explicitement.
  */
@@ -274,9 +291,9 @@ export async function dispatchToSubscription(
   sub: { id: string; url: string; secret: string; eventType: string; label: string | null },
   guildId: string,
   payload: Record<string, unknown>
-): Promise<void> {
+): Promise<boolean> {
   const body = JSON.stringify({ guildId, eventType: sub.eventType, label: sub.label, payload, sentAt: new Date().toISOString() });
-  await post(sub, body, sub.eventType);
+  return post(sub, body, sub.eventType);
 }
 
 /**
