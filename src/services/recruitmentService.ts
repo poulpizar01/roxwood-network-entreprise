@@ -43,7 +43,7 @@ async function dispatchRecruitmentUpdated(ticketId: string): Promise<void> {
     submittedAt: application.submittedAt?.toISOString() ?? null,
     answers: application.answers.map((a) => ({ question: a.question, answer: a.answer })),
     attachments: application.attachments.map((a) => ({ filename: a.filename })),
-  });
+  }, ticketId);
 }
 
 /**

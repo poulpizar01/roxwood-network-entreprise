@@ -17,7 +17,9 @@ export async function getOrCreateOrder(ticketId: string) {
   const existing = await prisma.serviceOrder.findUnique({ where: { ticketId } });
   if (existing) return existing;
 
-  return prisma.serviceOrder.create({ data: { ticketId } });
+  // guildId copie du ticket : sert a l'unicite du numero de facture par guilde.
+  const ticket = await prisma.ticket.findUniqueOrThrow({ where: { id: ticketId }, select: { guildId: true } });
+  return prisma.serviceOrder.create({ data: { ticketId, guildId: ticket.guildId } });
 }
 
 /**

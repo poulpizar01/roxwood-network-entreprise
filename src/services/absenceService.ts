@@ -56,7 +56,7 @@ async function dispatchAbsenceUpdated(request: AbsenceRequest): Promise<void> {
     status: request.status,
     resolverId: request.resolverId,
     resolvedAt: request.resolvedAt?.toISOString() ?? null,
-  });
+  }, request.id);
 }
 
 /** Cree une demande d'absence (statut PENDING par defaut). */

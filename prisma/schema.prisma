@@ -191,11 +191,16 @@ model WebhookDeliveryAttempt {
   attempts       Int      @default(1)
   nextAttemptAt  DateTime
   lastError      String?
+  /// Id de l'objet porte par l'evenement (demande, commande, ticket) pour `absence.updated` /
+  /// `order.updated` / `recruitment.updated` : un nouvel envoi remplace les relances en attente du
+  /// meme objet. `null` pour `monitoring.*` et `custom` (chaque envoi y est un fait distinct).
+  objectId       String?
   createdAt      DateTime @default(now())
 
   subscription WebhookSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
 
   @@index([nextAttemptAt])
+  @@index([subscriptionId, eventType, objectId])
 }
 
 /// Synchronisation reguliere d'un Google Sheet vers un abonnement webhook "custom" existant :
@@ -388,12 +393,14 @@ enum CatalogFieldStyle {
 model ServiceOrder {
   id                    String        @id @default(cuid())
   ticketId              String        @unique
+  /// Guilde du ticket (copie) : le numero de facture n'est unique qu'au sein d'une guilde.
+  guildId               String
   /// Statut logistique (preparation/livraison), independant du statut de paiement.
   status                OrderStatus   @default(PENDING)
   paymentStatus         PaymentStatus @default(UNPAID)
   /// Numero de facture, genere (et fige) a la premiere generation de facture. `null` tant
   /// qu'aucune facture n'a jamais ete emise pour cette commande.
-  invoiceNumber         String?       @unique
+  invoiceNumber         String?
   /// Id de l'unique message de commande dans le salon du ticket (recap + boutons), edite en
   /// place a chaque changement (composition, validation, statut, paiement...) plutot que
   /// reposte a chaque fois. Toujours dans le salon du ticket (pas de salon de suivi dedie
@@ -415,6 +422,8 @@ model ServiceOrder {
 
   ticket Ticket      @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   items  OrderItem[]
+
+  @@unique([guildId, invoiceNumber])
 }
 
 /// Une ligne de commande. `name`/`unitPrice` sont un instantane (snapshot) de l'article
@@ -569,6 +578,7 @@ model MonitoringEvent {
   guildConfig GuildConfig @relation(fields: [guildId], references: [guildId])
 
   @@index([guildId, type, createdAt])
+  @@index([createdAt])
 }
 
 /// Point de reprise d'un salon de monitoring dont les messages doivent arriver au site (ventes, factures) :

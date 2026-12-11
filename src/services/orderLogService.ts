@@ -184,7 +184,7 @@ export async function dispatchOrderUpdated(
     discountPercent: order.discountPercent,
     discountAmount: computeDiscountAmount(order),
     total: computeGrandTotal(order),
-  });
+  }, order.id);
 }
 
 /** Formate un poids en grammes pour affichage (ex: `120.0kg`), meme convention decimale que la reference fournie par l'utilisateur. */

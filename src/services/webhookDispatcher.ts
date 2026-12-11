@@ -107,6 +107,11 @@ async function attemptDelivery(sub: { id: string; url: string; secret: string },
   }
 }
 
+/** Filtre des relances en attente a supprimer avant un nouvel envoi du meme objet ; `null` si l'evenement n'a pas d'objet (monitoring.*, custom). */
+export function staleRetriesWhere(subscriptionId: string, eventType: string, objectId: string | null) {
+  return objectId === null ? null : { subscriptionId, eventType, objectId };
+}
+
 /**
  * Envoie une premiere fois immediatement ; si cet essai echoue pour une raison transitoire,
  * met la livraison en file pour nouvelle tentative (voir `retryFailedDeliveries`) plutot que
@@ -120,7 +125,12 @@ async function attemptDelivery(sub: { id: string; url: string; secret: string },
  * acquittee : mise en file de relance, ou meme l'ecriture en file a echoue. Le curseur de rattrapage des salons de monitoring (monitoringCursorService.ts)
  * n'avance que sur `true`. Ne leve jamais d'exception.
  */
-async function post(sub: { id: string; url: string; secret: string }, body: string, eventType: string): Promise<boolean> {
+async function post(sub: { id: string; url: string; secret: string }, body: string, eventType: string, objectId: string | null = null): Promise<boolean> {
+  // Un nouvel etat complet de l'objet rend ses relances en attente obsoletes (sinon l'ancienne ecraserait la nouvelle).
+  const stale = staleRetriesWhere(sub.id, eventType, objectId);
+  if (stale) {
+    await prisma.webhookDeliveryAttempt.deleteMany({ where: stale }).catch((error) => logger.error(`Echec de purge des relances obsoletes du webhook ${sub.id} (${eventType})`, error));
+  }
   const result = await attemptDelivery(sub, body, eventType);
   if (result.ok) return true;
   if (!result.retryable) {
@@ -140,6 +150,7 @@ async function post(sub: { id: string; url: string; secret: string }, body: stri
         attempts: 1,
         nextAttemptAt: new Date(Date.now() + nextAttemptDelayMs(1)),
         lastError: result.error,
+        objectId,
       },
     });
   } catch (error) {
@@ -219,11 +230,13 @@ export function startWebhookRetryPolling(): void {
  * @param guildId - guilde d'origine de l'evenement
  * @param eventType - type d'evenement (voir `WebhookEventType`)
  * @param payload - donnees specifiques a l'evenement, serialisees telles quelles dans le body
+ * @param objectId - id de l'objet porte par l'evenement (absence.updated, order.updated, recruitment.updated) : remplace ses relances en attente
  */
 export async function dispatchWebhook(
   guildId: string,
   eventType: WebhookEventType,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  objectId: string | null = null
 ): Promise<boolean> {
   const subscriptions = await prisma.webhookSubscription.findMany({
     where: { guildId, eventType, enabled: true },
@@ -237,7 +250,7 @@ export async function dispatchWebhook(
   // dans la requete ne permettrait de les distinguer.
   const body = JSON.stringify({ guildId, eventType, payload, sentAt: new Date().toISOString() });
 
-  const reglees = await Promise.all(subscriptions.map((sub) => post(sub, body, eventType)));
+  const reglees = await Promise.all(subscriptions.map((sub) => post(sub, body, eventType, objectId)));
   return reglees.every(Boolean);
 }
 
