@@ -43,8 +43,17 @@ export async function addItem(guildId: string, data: { name: string; price: numb
  * dev local (pas de CDN), et sans effet si l'article n'avait pas de photo.
  */
 export async function removeItem(guildId: string, id: string) {
-  await deleteStoredImage(`catalog-items/${id}`);
   await prisma.catalogItem.deleteMany({ where: { id, guildId } });
+  // image supprimee apres la ligne : un echec CDN ne doit pas laisser une ligne sans image ni l'inverse
+  await deleteStoredImage(`catalog-items/${id}`);
+}
+
+/** Retire la photo d'un article (ligne puis fichier stocke). `false` si l'article n'existe plus. */
+export async function clearItemImage(guildId: string, id: string): Promise<boolean> {
+  const { count } = await prisma.catalogItem.updateMany({ where: { id, guildId }, data: { imageUrl: null, imageFilename: null } });
+  if (count === 0) return false;
+  await deleteStoredImage(`catalog-items/${id}`);
+  return true;
 }
 
 /** Liste les articles actifs d'une guilde, dans l'ordre de creation (utilise pour le menu deroulant client). */
@@ -96,12 +105,19 @@ export async function setItemImage(
   id: string,
   data: Buffer,
   attachment: { contentType?: string | null; name?: string | null }
-) {
+): Promise<boolean> {
+  // article verifie avant l'envoi : sinon une image resterait sur le CDN pour un article supprime entre-temps
+  if (!(await prisma.catalogItem.findFirst({ where: { id, guildId }, select: { id: true } }))) return false;
   const stored = await storeImage(`catalog-items/${id}`, data, attachment);
-  await prisma.catalogItem.updateMany({
+  const { count } = await prisma.catalogItem.updateMany({
     where: { id, guildId },
     data: { imageUrl: stored.url, imageFilename: attachment.name ?? "photo.png" },
   });
+  if (count === 0) {
+    await deleteStoredImage(`catalog-items/${id}`); // supprime pendant l'envoi
+    return false;
+  }
+  return true;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type Client } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type Client, type Message } from "discord.js";
 import type { MonitoringLogType, PanelMessageKey, TicketType } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { getGuildConfig } from "./guildConfigService.js";
@@ -60,12 +60,17 @@ export async function clearPanelMessageRef(guildId: string, key: PanelMessageKey
   return prisma.panelMessage.update({ where: { guildId_key: { guildId, key } }, data: { messageId: null, enabled: false } });
 }
 
+/** Pose la reaction "poubelle" seulement si le bot ne l'a pas deja posee (evite un appel a chaque edition/demarrage). */
+async function ensureDeleteReaction(message: Message): Promise<void> {
+  if (message.reactions.cache.find((r) => r.emoji.name === PANEL_DELETE_EMOJI)?.me) return;
+  await message.react(PANEL_DELETE_EMOJI).catch(() => undefined);
+}
+
 /**
  * Cree ou edite en place le message dedie a une cle du panneau. Si un message existe deja
  * (memorise en base) et est toujours accessible, il est edite en place ; sinon (jamais
  * poste, ou supprime manuellement dans Discord) un nouveau message est envoye et sa
- * reference sauvegardee. Pose la reaction "poubelle" (sauf sur ROOT) a chaque fois — reagir
- * est un no-op cote Discord si deja present, donc pas de cout a le refaire a chaque edition.
+ * reference sauvegardee. Pose la reaction "poubelle" (sauf sur ROOT) si elle manque.
  */
 export async function upsertPanelMessage(
   client: Client,
@@ -77,12 +82,15 @@ export async function upsertPanelMessage(
   const channel = await client.channels.fetch(channelId);
   if (!channel?.isTextBased() || channel.isDMBased()) return;
 
+  // la reaction 🗑️ n'est pas evidente : on l'explique sur chaque message dedie
+  if (key !== "ROOT") payload.embeds.at(-1)?.setFooter({ text: `Réagissez avec ${PANEL_DELETE_EMOJI} pour supprimer ce message (il pourra être recréé depuis le message parent).` });
+
   const existing = await getPanelMessage(guildId, key);
   if (existing?.messageId) {
     try {
       const message = await channel.messages.fetch(existing.messageId);
       await message.edit(payload);
-      if (key !== "ROOT") await message.react(PANEL_DELETE_EMOJI).catch(() => undefined);
+      if (key !== "ROOT") await ensureDeleteReaction(message);
       return;
     } catch (error) {
       logger.warn(`Message panneau ${key} (${existing.messageId}) introuvable, nouveau message poste`, error);
@@ -90,7 +98,7 @@ export async function upsertPanelMessage(
   }
 
   const message = await channel.send(payload);
-  if (key !== "ROOT") await message.react(PANEL_DELETE_EMOJI).catch(() => undefined);
+  if (key !== "ROOT") await ensureDeleteReaction(message);
   await saveMessageRef(guildId, key, message.id);
 }
 
@@ -129,8 +137,10 @@ export async function buildTicketsPanelEmbed(guildId: string): Promise<EmbedBuil
 
   const describe = (type: TicketType) => {
     const category = categories.find((c) => c.type === type);
-    if (!category) return "Non configurée";
-    const roles = category.managerRoleIds.length ? category.managerRoleIds.map((r) => `<@&${r}>`).join(" ") : "aucun rôle";
+    if (!category) return "Non configurée : définissez la catégorie depuis le bouton de ce type ci-dessous.";
+    const roles = category.managerRoleIds.length
+      ? category.managerRoleIds.map((r) => `<@&${r}>`).join(" ")
+      : "**aucun rôle** : personne ne pourra gérer ces tickets, utilisez « Définir les rôles de gestion »";
     return `<#${category.categoryId}>\nGestion : ${roles}`;
   };
 
@@ -151,7 +161,7 @@ export async function buildTicketsPanelEmbed(guildId: string): Promise<EmbedBuil
  */
 export function buildTicketsPanelRows(): ActionRowBuilder<ButtonBuilder>[] {
   const row1 = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId("panel:tickets:set-roles").setLabel("Définir les rôles de gestion").setStyle(ButtonStyle.Primary)
+    new ButtonBuilder().setCustomId("panel:tickets:set-roles").setLabel("Définir les rôles de gestion").setStyle(ButtonStyle.Success)
   );
   const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId("panel:tickets:service").setLabel("Service client").setStyle(ButtonStyle.Secondary),
@@ -193,13 +203,45 @@ export async function buildAbsencesPanelEmbed(guildId: string): Promise<EmbedBui
  */
 export function buildAbsencesPanelRows(reviewChannelId: string | null): ActionRowBuilder<ButtonBuilder>[] {
   const row1 = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId("panel:absences:set-approver-roles").setLabel("Définir les rôles approbateurs").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("panel:absences:set-approver-roles").setLabel("Définir les rôles approbateurs").setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId(reviewChannelId ? "panel:absences:clear-review-channel" : "panel:absences:set-review-channel")
       .setLabel(reviewChannelId ? "Retirer le salon de suivi" : "Définir le salon de suivi")
       .setStyle(reviewChannelId ? ButtonStyle.Danger : ButtonStyle.Success)
   );
   return [row1];
+}
+
+/** Tronque `text` a `max` caracteres (suffixe "…" compris). */
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/**
+ * Repartit les blocs du catalogue sur au plus `maxFields` champs d'embed (1024 caracteres
+ * chacun, 1000 ici par marge), chaque bloc borne a 300 caracteres ; ce qui ne tient pas est
+ * remplace par "… et N autres" — l'embed entier reste ainsi sous les 6000 caracteres.
+ */
+export function packCatalogFields(blocks: string[], maxFields = 4, limit = 1000): string[] {
+  const moreReserve = 70;
+  const fields: string[] = [];
+  let current = "";
+  for (let i = 0; i < blocks.length; i++) {
+    const block = clip(blocks[i], 300);
+    const isLast = fields.length === maxFields - 1;
+    const joined = current ? `${current}\n\n${block}` : block;
+    if (joined.length <= (isLast ? limit - moreReserve : limit)) {
+      current = joined;
+    } else if (!isLast) {
+      fields.push(current);
+      current = block;
+    } else {
+      fields.push(`${current}\n\n… et ${blocks.length - i} autre(s) article(s).`);
+      return fields;
+    }
+  }
+  fields.push(current);
+  return fields;
 }
 
 /**
@@ -216,27 +258,26 @@ export async function buildServicePanelEmbed(guildId: string): Promise<EmbedBuil
     .addFields({ name: "Catégorie", value: category ? `<#${category.categoryId}>` : "Non configurée" });
 
   if (items.length === 0) {
-    embed.addFields({ name: "Catalogue", value: "Aucun article configuré." });
-  } else {
     embed.addFields({
       name: "Catalogue",
-      value: items
-        .slice(0, 25)
-        .map((item) => {
-          const fields = item.fields.length ? item.fields.map((f) => f.label).join(", ") : "aucun";
-          const weight = item.weightGrams !== null ? `${(item.weightGrams / 1000).toFixed(1)}kg` : "non renseigné";
-          return `**${item.name}** — ${item.price.toLocaleString("fr-FR")} $ (photo : ${item.imageFilename ? "oui" : "non"}, poids : ${weight})\nChamps : ${fields}`;
-        })
-        .join("\n\n"),
+      value: "Aucun article configuré. Utilisez « Ajouter un article » ci-dessous (nom, prix, description), puis ajoutez-lui une photo et un poids.",
     });
+  } else {
+    const blocks = items.slice(0, 25).map((item) => {
+      const fields = item.fields.length ? item.fields.map((f) => f.label).join(", ") : "aucun";
+      const weight = item.weightGrams !== null ? `${(item.weightGrams / 1000).toFixed(1)}kg` : "non renseigné";
+      return `**${item.name}** — ${item.price.toLocaleString("fr-FR")} $ (photo : ${item.imageFilename ? "oui" : "non"}, poids : ${weight})\nChamps : ${fields}`;
+    });
+    packCatalogFields(blocks).forEach((value, i) => embed.addFields({ name: i === 0 ? "Catalogue" : "Catalogue (suite)", value }));
   }
 
+  // valeurs bornees : un champ d'embed Discord est limite a 1024 caracteres (RIB/telephone/message viennent de modals, mais d'anciennes valeurs ont pu etre plus longues)
   embed.addFields({
     name: "Profil boutique (facture)",
     value: [
-      `RIB : ${config?.shopRib ?? "non configuré"}`,
-      `Téléphone : ${config?.shopPhone ?? "non configuré"}`,
-      `Message de remerciement : ${config?.shopThankYouMessage ?? "non configuré"}`,
+      `RIB : ${config?.shopRib ? clip(config.shopRib, 100) : "non configuré"}`,
+      `Téléphone : ${config?.shopPhone ? clip(config.shopPhone, 100) : "non configuré"}`,
+      `Message de remerciement : ${config?.shopThankYouMessage ? clip(config.shopThankYouMessage, 500) : "non configuré"}`,
       `Capacité d'un camion : ${config?.truckCapacityGrams ? `${(config.truckCapacityGrams / 1000).toFixed(1)}kg` : "non configurée"}`,
       `Bannière : ${config?.shopBannerFilename ? "configurée" : "non configurée"}`,
     ].join("\n"),
@@ -272,6 +313,7 @@ export function buildServicePanelRows(categoryId: string | null, bannerConfigure
   );
   const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId("panel:service:set-image").setLabel("Changer la photo d'un article").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId("panel:service:clear-image").setLabel("Retirer la photo d'un article").setStyle(ButtonStyle.Danger),
     new ButtonBuilder().setCustomId("panel:service:set-weight").setLabel("Définir le poids d'un article").setStyle(ButtonStyle.Secondary)
   );
   const row3 = new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -446,7 +488,7 @@ export function buildMonitoringPanelRows(config: { monitoringChannels: { type: M
     const configured = configuredTypes.has(type);
     return new ButtonBuilder()
       .setCustomId(configured ? `panel:monitoring:clear-channel:${type}` : `panel:monitoring:set-channel:${type}`)
-      .setLabel(configured ? `Retirer salon ${MONITORING_TYPE_LABELS[type]}` : `Salon ${MONITORING_TYPE_LABELS[type]}`)
+      .setLabel(configured ? `Retirer le salon ${MONITORING_TYPE_LABELS[type]}` : `Définir le salon ${MONITORING_TYPE_LABELS[type]}`)
       .setStyle(configured ? ButtonStyle.Danger : ButtonStyle.Success);
   });
   // Un ActionRow accepte au plus 5 boutons ; 5 types tiennent sur une seule ligne.
@@ -565,6 +607,10 @@ export async function refreshAllPanelMessages(client: Client, guildId: string): 
 export async function refreshAllPanelsAcrossGuilds(client: Client): Promise<void> {
   const configs = await prisma.guildConfig.findMany({ where: { panelChannelId: { not: null } }, select: { guildId: true } });
   for (const config of configs) {
-    await refreshAllPanelMessages(client, config.guildId);
+    try {
+      await refreshAllPanelMessages(client, config.guildId);
+    } catch (error) {
+      logger.error(`Echec du rafraichissement du panneau de la guilde ${config.guildId}`, error);
+    }
   }
 }

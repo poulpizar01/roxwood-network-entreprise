@@ -15,6 +15,7 @@ import {
   type ModalSubmitInteraction,
   type Interaction,
   type Message,
+  type RoleSelectMenuInteraction,
   type StringSelectMenuInteraction,
   type TextBasedChannel,
 } from "discord.js";
@@ -49,6 +50,7 @@ import {
   listActive,
   listActiveWithFields,
   removeField,
+  clearItemImage,
   removeItem as removeCatalogItem,
   setItemImage,
   setItemWeight,
@@ -81,10 +83,14 @@ import {
   clearRecruitmentAcceptedCategory,
   clearRecruitmentAcceptedRole,
   clearRecruitmentStatusChannel,
+  checkAssignableRole,
   clearShopBanner,
   getGuildConfig,
   isAbsenceApprover,
   isTicketManager,
+  MAX_DB_INT,
+  parseBoundedInt,
+  parseTruckCapacityKg,
   setAbsenceApproverRoles,
   setAbsenceReviewChannel,
   setCategoryForType,
@@ -194,6 +200,32 @@ function isGuildManager(interaction: ButtonInteraction): boolean {
 }
 
 const NOT_GUILD_MANAGER_MESSAGE = "Tu n'as pas les droits suffisants pour cette action : elle est réservée aux membres avec la permission \"Gérer le serveur\".";
+
+/** Message d'erreur commun aux champs numeriques entiers (voir `parseBoundedInt`). */
+function invalidIntegerMessage(label: string, max = MAX_DB_INT): string {
+  return `${label} invalide : saisissez uniquement des chiffres (nombre entier, sans virgule, point ni signe), ${max.toLocaleString("fr-FR")} au maximum.`;
+}
+
+/**
+ * Controle un role choisi dans un menu pour une attribution automatique par le bot (role
+ * d'acceptation, role "en service") : voir `checkAssignableRole`. Resout les roles de l'acteur
+ * et du bot depuis la guilde (le menu ne fournit que l'id du role choisi).
+ */
+async function vetAssignableRole(interaction: RoleSelectMenuInteraction, roleId: string) {
+  const guild = interaction.guild;
+  const role = guild ? await guild.roles.fetch(roleId).catch(() => null) : null;
+  if (!guild || !role) return { ok: false as const, reason: "Rôle introuvable." };
+  const [actor, bot] = await Promise.all([guild.members.fetch(interaction.user.id), guild.members.fetchMe()]);
+  return checkAssignableRole(
+    { id: role.id, managed: role.managed, permissions: role.permissions.bitfield, position: role.position },
+    {
+      guildId: guild.id,
+      actorHighestPosition: actor.roles.highest.position,
+      actorIsOwner: guild.ownerId === interaction.user.id,
+      botHighestPosition: bot.roles.highest.position,
+    }
+  );
+}
 
 /** Route une commande slash vers son `Command.execute`, avec gestion d'erreur generique commune a toutes les commandes. */
 async function handleChatInputCommand(interaction: Interaction): Promise<void> {
@@ -1052,9 +1084,9 @@ async function handleOrderSetDeliveryModal(interaction: Interaction, ticketId: s
 
   if (!(await staffTicketForSubmit(interaction, ticketId))) return;
 
-  const amount = Number(interaction.fields.getTextInputValue("amount"));
-  if (!Number.isInteger(amount) || amount < 0) {
-    await interaction.reply({ content: "Montant invalide : entre un nombre entier positif.", ephemeral: true });
+  const amount = parseBoundedInt(interaction.fields.getTextInputValue("amount"));
+  if (amount === null) {
+    await interaction.reply({ content: invalidIntegerMessage("Montant"), ephemeral: true });
     return;
   }
 
@@ -1104,8 +1136,8 @@ async function handleOrderSetDiscountModal(interaction: Interaction, ticketId: s
 
   if (!(await staffTicketForSubmit(interaction, ticketId))) return;
 
-  const percent = Number(interaction.fields.getTextInputValue("percent"));
-  if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
+  const percent = parseBoundedInt(interaction.fields.getTextInputValue("percent"), 100);
+  if (percent === null) {
     await interaction.reply({ content: "Pourcentage invalide : entre un nombre entier entre 0 et 100.", ephemeral: true });
     return;
   }
@@ -1512,9 +1544,9 @@ async function handleServiceAddItemModal(interaction: Interaction): Promise<void
   const priceRaw = interaction.fields.getTextInputValue("price");
   const description = interaction.fields.getTextInputValue("description") || undefined;
 
-  const price = Number(priceRaw);
-  if (!Number.isInteger(price) || price < 0) {
-    await interaction.reply({ content: "Prix invalide : entre un nombre entier positif.", ephemeral: true });
+  const price = parseBoundedInt(priceRaw);
+  if (price === null) {
+    await interaction.reply({ content: invalidIntegerMessage("Prix"), ephemeral: true });
     return;
   }
 
@@ -1549,9 +1581,10 @@ async function handlePanelServiceRemoveItem(interaction: Interaction): Promise<v
 async function handleServiceRemoveItemSelect(interaction: Interaction): Promise<void> {
   if (!interaction.isStringSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
+  await interaction.deferUpdate(); // la suppression CDN peut durer jusqu'a 10 s : on accuse reception avant
   await removeCatalogItem(interaction.guildId, interaction.values[0]);
   await refreshServicePanelMessage(interaction.client, interaction.guildId, interaction.channelId);
-  await interaction.update({ content: "Article retiré.", components: [] });
+  await interaction.editReply({ content: "Article retiré.", components: [] });
 }
 
 /** Clic sur "Changer la photo d'un article" : menu natif des articles actifs. */
@@ -1613,7 +1646,10 @@ async function handleServiceSetImageSelect(interaction: Interaction): Promise<vo
     // avant l'expiration du lien signe. Les possedant, on peut supprimer ce message tout de
     // suite sans rien casser.
     const data = await downloadImageBytes(attachment.url);
-    await setItemImage(interaction.guildId, itemId, data, attachment);
+    if (!(await setItemImage(interaction.guildId, itemId, data, attachment))) {
+      await interaction.editReply({ content: "Cet article n'existe plus." });
+      return;
+    }
     await photoMessage.delete().catch((error: unknown) => logger.warn("Echec suppression du message photo dans le panneau", error));
     await refreshServicePanelMessage(interaction.client, interaction.guildId, interaction.channelId);
     await interaction.editReply({ content: "Photo mise à jour." });
@@ -1625,6 +1661,33 @@ async function handleServiceSetImageSelect(interaction: Interaction): Promise<vo
     logger.error("Echec du telechargement de la photo d'article", error);
     await interaction.editReply({ content: "Échec du téléchargement de l'image, réessaie avec le bouton." });
   }
+}
+
+/** Clic sur "Retirer la photo d'un article" : menu natif des articles actifs ayant une photo. */
+async function handlePanelServiceClearImage(interaction: Interaction): Promise<void> {
+  if (!interaction.isButton() || !interaction.guildId) return;
+
+  const withImage = (await listActive(interaction.guildId)).filter((item) => item.imageFilename).slice(0, 25);
+  if (withImage.length === 0) {
+    await interaction.reply({ content: "Aucun article n'a de photo.", ephemeral: true });
+    return;
+  }
+
+  const select = new StringSelectMenuBuilder()
+    .setCustomId("panel:service:clear-image-select")
+    .setPlaceholder("Choisir un article")
+    .addOptions(withImage.map((item) => ({ label: item.name.slice(0, 100), value: item.id })));
+  const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
+  await interaction.reply({ components: [row], ephemeral: true });
+}
+
+async function handleServiceClearImageSelect(interaction: Interaction): Promise<void> {
+  if (!interaction.isStringSelectMenu() || !interaction.guildId || !interaction.channelId) return;
+
+  await interaction.deferUpdate(); // suppression CDN potentiellement lente
+  const removed = await clearItemImage(interaction.guildId, interaction.values[0]);
+  await refreshServicePanelMessage(interaction.client, interaction.guildId, interaction.channelId);
+  await interaction.editReply({ content: removed ? "Photo retirée." : "Cet article n'existe plus.", components: [] });
 }
 
 /** Clic sur "Définir le poids d'un article" : menu natif des articles actifs. */
@@ -1672,9 +1735,9 @@ async function handleServiceSetWeightModal(interaction: Interaction, itemId: str
     return;
   }
 
-  const weightGrams = Number(raw);
-  if (!Number.isInteger(weightGrams) || weightGrams < 0) {
-    await interaction.reply({ content: "Poids invalide : entre un nombre entier de grammes positif, ou laisse vide.", ephemeral: true });
+  const weightGrams = parseBoundedInt(raw);
+  if (weightGrams === null) {
+    await interaction.reply({ content: `${invalidIntegerMessage("Poids")} Laissez le champ vide pour retirer le poids.`, ephemeral: true });
     return;
   }
 
@@ -1731,9 +1794,12 @@ async function handleServiceSetShopProfileModal(interaction: Interaction): Promi
 
   let truckCapacityKg: number | null = null;
   if (truckCapacityRaw !== "") {
-    truckCapacityKg = Number(truckCapacityRaw);
-    if (!Number.isFinite(truckCapacityKg) || truckCapacityKg <= 0) {
-      await interaction.reply({ content: "Capacité de camion invalide : entre un nombre positif, ou laisse vide.", ephemeral: true });
+    truckCapacityKg = parseTruckCapacityKg(truckCapacityRaw);
+    if (truckCapacityKg === null) {
+      await interaction.reply({
+        content: "Capacité de camion invalide : saisissez un nombre de kilogrammes d'au moins 1 g (0,001), avec une virgule ou un point si besoin (ex. 1,5), ou laissez vide.",
+        ephemeral: true,
+      });
       return;
     }
   }
@@ -1800,9 +1866,10 @@ async function handlePanelServiceSetBanner(interaction: Interaction): Promise<vo
 async function handlePanelServiceClearBanner(interaction: Interaction): Promise<void> {
   if (!interaction.isButton() || !interaction.guildId || !interaction.channelId) return;
 
+  await interaction.deferReply({ ephemeral: true }); // suppression CDN potentiellement lente
   await clearShopBanner(interaction.guildId);
   await refreshServicePanelMessage(interaction.client, interaction.guildId, interaction.channelId);
-  await interaction.reply({ content: "Bannière retirée.", ephemeral: true });
+  await interaction.editReply({ content: "Bannière retirée." });
 }
 
 
@@ -2069,9 +2136,14 @@ async function handleRecruitmentSetAcceptedRoleSelect(interaction: Interaction):
   if (!interaction.isRoleSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
   const roleId = interaction.values[0];
+  const verdict = await vetAssignableRole(interaction, roleId);
+  if (!verdict.ok) {
+    await interaction.update({ content: verdict.reason, components: [] });
+    return;
+  }
   await setRecruitmentAcceptedRole(interaction.guildId, roleId);
   await refreshRecruitmentPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
-  await interaction.update({ content: `Rôle d'acceptation défini sur <@&${roleId}>.`, components: [] });
+  await interaction.update({ content: `Rôle d'acceptation défini sur <@&${roleId}>.${verdict.warning ? `\n${verdict.warning}` : ""}`, components: [] });
 }
 
 /** Clic sur "Retirer le rôle d'acceptation" : retire directement, un seul rôle possible. */
@@ -2195,9 +2267,14 @@ async function handleMonitoringSetOnDutyRoleSelect(interaction: Interaction): Pr
   if (!interaction.isRoleSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
   const roleId = interaction.values[0];
+  const verdict = await vetAssignableRole(interaction, roleId);
+  if (!verdict.ok) {
+    await interaction.update({ content: verdict.reason, components: [] });
+    return;
+  }
   await setOnDutyRole(interaction.guildId, roleId);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
-  await interaction.update({ content: `Rôle "en service" défini sur <@&${roleId}>.`, components: [] });
+  await interaction.update({ content: `Rôle "en service" défini sur <@&${roleId}>.${verdict.warning ? `\n${verdict.warning}` : ""}`, components: [] });
 }
 
 /** Clic sur "Salon <type>" : menu natif Discord pour choisir le salon webhook a surveiller. */
@@ -2464,6 +2541,18 @@ export async function onInteractionCreate(interaction: Interaction): Promise<voi
       return;
     }
 
+    // Anciens messages du panneau (salon change) : seuls ceux du salon courant restent actifs.
+    if ((interaction.isMessageComponent() || interaction.isModalSubmit()) && interaction.customId.startsWith("panel:")) {
+      const config = interaction.guildId ? await getGuildConfig(interaction.guildId) : null;
+      if (!config?.panelChannelId || interaction.channelId !== config.panelChannelId) {
+        await interaction.reply({
+          content: "Ce message du panneau n'est plus actif : le panneau se trouve désormais dans un autre salon (ou n'est pas configuré).",
+          ephemeral: true,
+        });
+        return;
+      }
+    }
+
     if (interaction.isButton()) {
       if (interaction.customId === "recruitment:start-form") return await handleRecruitmentStartForm(interaction);
       if (interaction.customId.startsWith("recruitment:assign:")) {
@@ -2522,6 +2611,7 @@ export async function onInteractionCreate(interaction: Interaction): Promise<voi
       if (interaction.customId === "panel:service:remove-item") return await handlePanelServiceRemoveItem(interaction);
       if (interaction.customId === "panel:service:set-image") return await handlePanelServiceSetImage(interaction);
       if (interaction.customId === "panel:service:set-weight") return await handlePanelServiceSetWeight(interaction);
+      if (interaction.customId === "panel:service:clear-image") return await handlePanelServiceClearImage(interaction);
       if (interaction.customId === "panel:service:add-field") return await handlePanelServiceAddField(interaction);
       if (interaction.customId === "panel:service:remove-field") return await handlePanelServiceRemoveField(interaction);
       if (interaction.customId === "panel:service:set-shop-profile") return await handlePanelServiceSetShopProfile(interaction);
@@ -2602,6 +2692,7 @@ export async function onInteractionCreate(interaction: Interaction): Promise<voi
       if (interaction.customId === "panel:service:remove-item-select") return await handleServiceRemoveItemSelect(interaction);
       if (interaction.customId === "panel:service:set-image-select") return await handleServiceSetImageSelect(interaction);
       if (interaction.customId === "panel:service:set-weight-select") return await handleServiceSetWeightSelect(interaction);
+      if (interaction.customId === "panel:service:clear-image-select") return await handleServiceClearImageSelect(interaction);
       if (interaction.customId === "panel:service:add-field-item") return await handleServiceAddFieldItem(interaction);
       if (interaction.customId.startsWith("panel:service:add-field-style:")) {
         return await handleServiceAddFieldStyle(interaction, interaction.customId.slice("panel:service:add-field-style:".length));

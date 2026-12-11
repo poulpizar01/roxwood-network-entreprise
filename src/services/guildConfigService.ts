@@ -6,6 +6,7 @@ import {
   type TicketCategoryConfig,
   type TicketType,
 } from "@prisma/client";
+import { PermissionFlagsBits } from "discord.js";
 import { prisma } from "../db/prisma.js";
 import { deleteStoredImage, storeImage } from "../utils/imageAttachment.js";
 import { supprimerCurseur } from "./monitoringCursorService.js";
@@ -448,4 +449,64 @@ export async function setGuildLeftAt(guildId: string, leftAt: Date | null): Prom
 /** Oublie la config en cache d'une guilde (apres sa purge, ses lignes n'existent plus). */
 export function forgetGuildConfig(guildId: string): void {
   cache.delete(guildId);
+}
+
+/** Plus grand entier accepte par une colonne Postgres `Int` : au-dela, Prisma leve une erreur apres la saisie. */
+export const MAX_DB_INT = 2_147_483_647;
+
+/** Lit un entier saisi : espaces retires, chiffres uniquement (ni "0x10", ni "1e3", ni virgule), au plus `max`. `null` si invalide. */
+export function parseBoundedInt(raw: string, max = MAX_DB_INT): number | null {
+  const cleaned = raw.replace(/\s/g, "");
+  if (!/^\d+$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return n <= max ? n : null;
+}
+
+/** Lit une capacite de camion en kg (virgule ou point decimal) : au moins 1 g une fois convertie, au plus `MAX_DB_INT` g. `null` si invalide. */
+export function parseTruckCapacityKg(raw: string): number | null {
+  const cleaned = raw.replace(/\s/g, "").replace(",", ".");
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) return null;
+  const kg = Number(cleaned);
+  const grams = Math.round(kg * 1000);
+  return grams >= 1 && grams <= MAX_DB_INT ? kg : null;
+}
+
+/** Permissions qu'un role attribue automatiquement par le bot ne doit jamais porter (escalade de privileges). */
+const DANGEROUS_ROLE_PERMISSIONS = [
+  PermissionFlagsBits.Administrator,
+  PermissionFlagsBits.ManageGuild,
+  PermissionFlagsBits.ManageRoles,
+  PermissionFlagsBits.ManageChannels,
+  PermissionFlagsBits.ManageWebhooks,
+  PermissionFlagsBits.BanMembers,
+  PermissionFlagsBits.KickMembers,
+];
+
+/**
+ * Decide si un role peut etre choisi comme role attribue automatiquement par le bot (role
+ * d'acceptation, role "en service"). Refuse @everyone, un role gere par une integration, un
+ * role portant une permission sensible, ou place au niveau (ou au-dessus) du plus haut role de
+ * l'acteur — sauf proprietaire du serveur. Un role au-dessus du bot n'est pas refuse (le staff
+ * peut remonter le role du bot ensuite) mais signale : le bot ne pourra pas l'attribuer.
+ */
+export function checkAssignableRole(
+  role: { id: string; managed: boolean; permissions: bigint; position: number },
+  ctx: { guildId: string; actorHighestPosition: number; actorIsOwner: boolean; botHighestPosition: number }
+): { ok: false; reason: string } | { ok: true; warning?: string } {
+  if (role.id === ctx.guildId) return { ok: false, reason: "Le rôle @everyone ne peut pas être choisi." };
+  if (role.managed) return { ok: false, reason: "Ce rôle est géré par une intégration (bot, boost…) : choisissez un autre rôle." };
+  if (DANGEROUS_ROLE_PERMISSIONS.some((flag) => (role.permissions & flag) === flag)) {
+    return {
+      ok: false,
+      reason:
+        "Ce rôle porte une permission sensible (Administrateur, Gérer le serveur/les rôles/les salons/les webhooks, Bannir ou Expulser des membres) : il ne peut pas être attribué automatiquement.",
+    };
+  }
+  if (!ctx.actorIsOwner && role.position >= ctx.actorHighestPosition) {
+    return { ok: false, reason: "Ce rôle est égal ou supérieur à votre rôle le plus élevé : choisissez un rôle placé en dessous du vôtre." };
+  }
+  if (role.position >= ctx.botHighestPosition) {
+    return { ok: true, warning: "Attention : ce rôle est placé au-dessus du rôle du bot, qui ne pourra pas l'attribuer. Remontez le rôle du bot dans les paramètres du serveur." };
+  }
+  return { ok: true };
 }
