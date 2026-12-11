@@ -27,7 +27,7 @@ export const IMAGE_TOO_LARGE_SHORT = `dépasse ${MAX_UPLOAD_SIZE_MB} Mo`;
  * legitime ici).
  */
 const IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp)$/i;
-const REJECTED_IMAGE_CONTENT_TYPES = new Set(["image/gif"]);
+const ACCEPTED_IMAGE_CONTENT_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 /**
  * Verifie qu'un attachment Discord est bien une image acceptee — seul type de fichier accepte
@@ -41,7 +41,7 @@ const REJECTED_IMAGE_CONTENT_TYPES = new Set(["image/gif"]);
 export function isImageAttachment(attachment: { contentType?: string | null; name?: string | null }): boolean {
   if (attachment.contentType) {
     const baseType = attachment.contentType.split(";")[0].trim().toLowerCase();
-    return baseType.startsWith("image/") && !REJECTED_IMAGE_CONTENT_TYPES.has(baseType);
+    return ACCEPTED_IMAGE_CONTENT_TYPES.has(baseType);
   }
   return IMAGE_EXTENSION_REGEX.test(attachment.name ?? "");
 }
@@ -85,11 +85,13 @@ export async function storeImage(
 /**
  * Supprime une image precedemment stockee (retrait d'une banniere, suppression d'un article,
  * purge de retention...) — sur le CDN en production (voir `deleteFromCdn`), sur disque local en
- * dev (voir `deleteLocalImage`).
+ * dev (voir `deleteLocalImage`). Retourne `false` si le CDN n'a pas confirme la suppression
+ * (les appelants qui s'en moquent peuvent ignorer la valeur).
  */
-export async function deleteStoredImage(key: string): Promise<void> {
-  if (isCdnEnabled()) await deleteFromCdn(key);
-  else await deleteLocalImage(key);
+export async function deleteStoredImage(key: string): Promise<boolean> {
+  if (isCdnEnabled()) return await deleteFromCdn(key);
+  await deleteLocalImage(key);
+  return true;
 }
 
 /**
@@ -108,6 +110,46 @@ export class ImageTooLargeError extends Error {
   }
 }
 
+/** Levee par `downloadImageBytes` quand les octets ne sont pas un png, jpg ou webp (signature). */
+export class InvalidImageError extends Error {
+  constructor() {
+    super("Les octets ne correspondent pas a un png, jpg ou webp");
+    this.name = "InvalidImageError";
+  }
+}
+
+/** Verifie la signature des octets : PNG (89 50 4E 47), JPEG (FF D8 FF) ou WEBP (RIFF....WEBP). */
+export function hasValidImageSignature(data: Uint8Array): boolean {
+  const at = (i: number) => data[i];
+  const png = data.length >= 4 && at(0) === 0x89 && at(1) === 0x50 && at(2) === 0x4e && at(3) === 0x47;
+  const jpeg = data.length >= 3 && at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff;
+  const webp =
+    data.length >= 12 &&
+    Buffer.from(data.subarray(0, 4)).toString("latin1") === "RIFF" &&
+    Buffer.from(data.subarray(8, 12)).toString("latin1") === "WEBP";
+  return png || jpeg || webp;
+}
+
+/** Petit semaphore : au plus `DOWNLOAD_CONCURRENCY` telechargements d'images en memoire en meme temps. */
+const DOWNLOAD_CONCURRENCY = 2;
+let activeDownloads = 0;
+const downloadWaiters: Array<() => void> = [];
+
+async function acquireDownloadSlot(): Promise<void> {
+  if (activeDownloads < DOWNLOAD_CONCURRENCY) {
+    activeDownloads++;
+    return;
+  }
+  // Le creneau est transmis directement au suivant par releaseDownloadSlot (compteur inchange).
+  await new Promise<void>((resolve) => downloadWaiters.push(resolve));
+}
+
+function releaseDownloadSlot(): void {
+  const next = downloadWaiters.shift();
+  if (next) next();
+  else activeDownloads--;
+}
+
 /**
  * Telecharge les octets d'une image (attachment Discord) en garantissant qu'ils ne depassent
  * jamais `MAX_UPLOAD_SIZE_BYTES` : rejet immediat sur l'en-tete `Content-Length` quand il est
@@ -117,9 +159,21 @@ export class ImageTooLargeError extends Error {
  * absent ni un corps plus gros qu'annonce : ce controle-ci est la garantie reelle.
  *
  * @throws ImageTooLargeError si la limite est depassee
+ * @throws InvalidImageError si les octets ne sont pas un png, jpg ou webp
  * @throws Error si la reponse HTTP n'est pas exploitable
  */
 export async function downloadImageBytes(url: string): Promise<Buffer> {
+  await acquireDownloadSlot();
+  try {
+    const data = await fetchImageBytes(url);
+    if (!hasValidImageSignature(data)) throw new InvalidImageError();
+    return data;
+  } finally {
+    releaseDownloadSlot();
+  }
+}
+
+async function fetchImageBytes(url: string): Promise<Buffer> {
   const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`Telechargement de l'image echoue (HTTP ${response.status})`);
 

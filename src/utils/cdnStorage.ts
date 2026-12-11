@@ -49,8 +49,10 @@ export async function uploadToCdn(key: string, data: Buffer, contentType: string
  * Supprime un fichier du CDN (ex: banniere retiree, article supprime, purge de retention).
  * Ne leve jamais d'exception : un echec de suppression sur le CDN ne doit pas faire echouer
  * l'action qui l'a declenchee (l'objet devient juste orphelin sur le CDN, pas grave en soi).
+ * Retourne `true` si le fichier n'existe plus (suppression reussie ou 404), `false` sinon —
+ * la purge de retention s'en sert pour retenter plus tard ; les autres appelants l'ignorent.
  */
-export async function deleteFromCdn(key: string): Promise<void> {
+export async function deleteFromCdn(key: string): Promise<boolean> {
   try {
     const response = await fetch(`${CDN_BASE_URL}/api/object/${key}`, {
       method: "DELETE",
@@ -59,8 +61,11 @@ export async function deleteFromCdn(key: string): Promise<void> {
     });
     if (!response.ok && response.status !== 404) {
       logger.warn(`Echec de suppression CDN pour ${key} (HTTP ${response.status})`);
+      return false;
     }
+    return true;
   } catch (error) {
     logger.warn(`Erreur reseau lors de la suppression CDN pour ${key}`, error);
+    return false;
   }
 }

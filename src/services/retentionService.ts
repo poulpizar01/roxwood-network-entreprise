@@ -22,6 +22,7 @@ import { logger } from "../utils/logger.js";
 
 const MONITORING_EVENT_RETENTION_DAYS = 90;
 const RECRUITMENT_ATTACHMENT_RETENTION_DAYS = 30;
+const CDN_DELETE_BATCH_SIZE = 10;
 const RETENTION_POLL_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 function daysAgo(days: number): Date {
@@ -55,10 +56,20 @@ async function purgeOldRecruitmentAttachments(): Promise<number> {
   });
   if (stale.length === 0) return 0;
 
-  await Promise.all(stale.map((a) => deleteStoredImage(`recruitment-attachments/${a.id}`)));
-  const { count } = await prisma.recruitmentAttachment.deleteMany({
-    where: { id: { in: stale.map((a) => a.id) } },
-  });
+  // Par petits lots, et seules les lignes dont le fichier est bien effacé sont supprimées :
+  // les autres seront retentées à la purge suivante (sinon l'image resterait publique, introuvable).
+  const deletedIds: string[] = [];
+  for (let i = 0; i < stale.length; i += CDN_DELETE_BATCH_SIZE) {
+    const batch = stale.slice(i, i + CDN_DELETE_BATCH_SIZE);
+    const results = await Promise.all(
+      batch.map(async (a) => ((await deleteStoredImage(`recruitment-attachments/${a.id}`)) ? a.id : null))
+    );
+    for (const id of results) if (id) deletedIds.push(id);
+  }
+  if (deletedIds.length < stale.length) {
+    logger.warn(`Retention : ${stale.length - deletedIds.length} image(s) de candidature non supprimee(s) du stockage, retentee(s) a la prochaine purge`);
+  }
+  const { count } = await prisma.recruitmentAttachment.deleteMany({ where: { id: { in: deletedIds } } });
   return count;
 }
 
