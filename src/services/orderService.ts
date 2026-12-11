@@ -129,6 +129,22 @@ export async function setPaymentStatus(orderId: string, paymentStatus: PaymentSt
   return prisma.serviceOrder.update({ where: { id: orderId }, data: { paymentStatus } });
 }
 
+/** Passe la commande a PAID de facon atomique : renvoie `false` si elle l'etait deja (double clic). */
+export async function markPaid(orderId: string): Promise<boolean> {
+  const { count } = await prisma.serviceOrder.updateMany({ where: { id: orderId, paymentStatus: "UNPAID" }, data: { paymentStatus: "PAID" } });
+  return count === 1;
+}
+
+/** Montant affiche (« 1 500 $ ») : meme format partout (messages, facture, menus). */
+export function formatMoney(amount: number): string {
+  return `${amount.toLocaleString("fr-FR")} $`;
+}
+
+/** Poids affiche en kg (« 0,5 kg », « 0,02 kg »), jusqu'a 3 decimales pour ne pas arrondir 20 g a 0. */
+export function formatWeight(grams: number): string {
+  return `${(grams / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 3 })} kg`;
+}
+
 /** Definit les frais de livraison factures (montant absolu, ajoute au total). */
 export async function setDeliveryFee(orderId: string, deliveryFee: number) {
   return prisma.serviceOrder.update({ where: { id: orderId }, data: { deliveryFee } });
@@ -179,19 +195,66 @@ export function computeTotalWeightGrams(order: { items: { weightGrams: number | 
   return weighted.reduce((sum, item) => sum + item.weightGrams! * item.quantity, 0);
 }
 
+/** Nombre de lignes sans poids configure (le poids total est alors partiel). */
+export function countUnweightedItems(order: { items: { weightGrams: number | null }[] }): number {
+  return order.items.filter((item) => item.weightGrams === null).length;
+}
+
+/** Decoupe des lignes en blocs de `max` caracteres au plus (limite d'un champ d'embed), une ligne trop longue etant tronquee. */
+export function chunkLines(lines: string[], max = 1024): string[] {
+  const chunks: string[] = [];
+  let current = "";
+  for (const raw of lines) {
+    const line = raw.length > max ? `${raw.slice(0, max - 1)}…` : raw;
+    if (current && current.length + 1 + line.length > max) {
+      chunks.push(current);
+      current = line;
+    } else {
+      current = current ? `${current}\n${line}` : line;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+/** Ligne d'article affichee au staff : nom, quantite, montant, puis les reponses du client (`> Question : reponse`). */
+export function formatItemLines(item: {
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  answers: { question: string; answer: string }[];
+}): string {
+  const head = `**${item.name.slice(0, 200)}** x${item.quantity} — ${formatMoney(item.unitPrice * item.quantity)}`;
+  const answers = item.answers.map((a) => `> ${a.question.slice(0, 100)} : ${a.answer.slice(0, 300)}`);
+  return [head, ...answers].join("\n");
+}
+
 /**
  * Genere et persiste un numero de facture unique pour la commande : un compteur sequentiel
  * propre a la guilde (`GuildConfig.lastInvoiceNumber`), incremente atomiquement (l'increment
  * Prisma se traduit en `UPDATE ... SET x = x + 1` cote SQL, donc sans condition de course meme
  * si deux factures sont generees au meme instant). Purement numerique, sans prefixe ni lettre.
+ * Increment et reservation se font dans une transaction : si la commande a deja un numero
+ * (autre clic concurrent), l'increment est annule et le numero existant est renvoye
+ * (`assigned: false`), sans consommer de numero.
  */
-export async function setInvoiceNumber(guildId: string, orderId: string): Promise<string> {
-  const config = await prisma.guildConfig.update({
-    where: { guildId },
-    data: { lastInvoiceNumber: { increment: 1 } },
-    select: { lastInvoiceNumber: true },
-  });
-  const invoiceNumber = String(config.lastInvoiceNumber);
-  await prisma.serviceOrder.update({ where: { id: orderId }, data: { invoiceNumber } });
-  return invoiceNumber;
+export async function setInvoiceNumber(guildId: string, orderId: string): Promise<{ invoiceNumber: string; assigned: boolean }> {
+  const alreadyNumbered = new Error("already numbered");
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const config = await tx.guildConfig.update({
+        where: { guildId },
+        data: { lastInvoiceNumber: { increment: 1 } },
+        select: { lastInvoiceNumber: true },
+      });
+      const invoiceNumber = String(config.lastInvoiceNumber);
+      const { count } = await tx.serviceOrder.updateMany({ where: { id: orderId, invoiceNumber: null }, data: { invoiceNumber } });
+      if (count === 0) throw alreadyNumbered; // annule l'increment
+      return { invoiceNumber, assigned: true };
+    });
+  } catch (error) {
+    if (error !== alreadyNumbered) throw error;
+    const order = await prisma.serviceOrder.findUniqueOrThrow({ where: { id: orderId }, select: { invoiceNumber: true } });
+    return { invoiceNumber: order.invoiceNumber!, assigned: false };
+  }
 }

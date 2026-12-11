@@ -1,6 +1,11 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type AttachmentBuilder, type Client } from "discord.js";
 import {
+  chunkLines,
   computeDiscountAmount,
+  countUnweightedItems,
+  formatItemLines,
+  formatMoney,
+  formatWeight,
   computeGrandTotal,
   computeTotal,
   computeTotalWeightGrams,
@@ -38,17 +43,20 @@ export function orderStatusLabel(status: string): string {
 
 type OrderWithItems = NonNullable<Awaited<ReturnType<typeof getOrderByTicket>>>;
 
+/** Description d'embed : lignes d'articles (avec reponses du client), bornee a 4096 caracteres. */
+function itemsDescription(order: OrderWithItems): string {
+  const text = order.items.map(formatItemLines).join("\n") || "Aucun article";
+  return text.length > 4096 ? `${text.slice(0, 4095)}…` : text;
+}
+
 /** Embed affiche pendant que le client compose sa commande (avant "Valider la commande"). */
 function buildOrderInProgressEmbed(order: OrderWithItems): EmbedBuilder {
   const total = computeTotal(order);
   return new EmbedBuilder()
     .setTitle("Commande en cours")
     .setColor(0x5865f2)
-    .setDescription(
-      order.items.map((i) => `**${i.name}** x${i.quantity} — ${(i.unitPrice * i.quantity).toLocaleString("fr-FR")} $`).join("\n") ||
-        "Aucun article"
-    )
-    .addFields({ name: "Total", value: `${total.toLocaleString("fr-FR")} $` });
+    .setDescription(itemsDescription(order))
+    .addFields({ name: "Total", value: formatMoney(total) });
 }
 
 /** Boutons affiches pendant la composition : continuer d'ajouter, ou valider. */
@@ -70,23 +78,20 @@ function buildOrderEmbed(order: OrderWithItems): EmbedBuilder {
   const embed = new EmbedBuilder()
     .setTitle("Commande")
     .setColor(order.paymentStatus === "PAID" ? 0x57f287 : 0x5865f2)
-    .setDescription(
-      order.items.map((i) => `**${i.name}** x${i.quantity} — ${(i.unitPrice * i.quantity).toLocaleString("fr-FR")} $`).join("\n") ||
-        "Aucun article"
-    )
+    .setDescription(itemsDescription(order))
     .addFields(
       { name: "Statut", value: `**${orderStatusLabel(order.status)}**`, inline: true },
       { name: "Paiement", value: order.paymentStatus === "PAID" ? "**Payée** ✅" : "**Non payée**", inline: true },
-      { name: "Total", value: `${grandTotal.toLocaleString("fr-FR")} $`, inline: true }
+      { name: "Total", value: formatMoney(grandTotal), inline: true }
     );
 
   if (order.deliveryFee !== 0 || order.discountPercent !== 0) {
     embed.addFields(
-      { name: "Sous-total articles", value: `${computeTotal(order).toLocaleString("fr-FR")} $`, inline: true },
-      { name: "Livraison", value: `${order.deliveryFee.toLocaleString("fr-FR")} $`, inline: true },
+      { name: "Sous-total articles", value: formatMoney(computeTotal(order)), inline: true },
+      { name: "Livraison", value: formatMoney(order.deliveryFee), inline: true },
       {
         name: "Réduction",
-        value: `${order.discountPercent}% (-${computeDiscountAmount(order).toLocaleString("fr-FR")} $)`,
+        value: `${order.discountPercent}% (-${formatMoney(computeDiscountAmount(order))})`,
         inline: true,
       }
     );
@@ -100,10 +105,10 @@ function buildOrderEmbed(order: OrderWithItems): EmbedBuilder {
  * Ligne 2 : corrections manuelles exceptionnelles ("Ajouter un article" reutilise le
  * meme bouton/flux que le client, "Retirer un article" ouvre un menu des lignes existantes).
  */
-function buildOrderActionRows(ticketId: string): ActionRowBuilder<ButtonBuilder>[] {
+function buildOrderActionRows(ticketId: string, paid: boolean): ActionRowBuilder<ButtonBuilder>[] {
   const row1 = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(`order:status:${ticketId}`).setLabel("Statut").setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`order:mark-paid:${ticketId}`).setLabel("Marquer payée").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(`order:mark-paid:${ticketId}`).setLabel("Marquer payée").setStyle(ButtonStyle.Success).setDisabled(paid),
     new ButtonBuilder().setCustomId(`order:invoice:${ticketId}`).setLabel("Facture").setStyle(ButtonStyle.Secondary)
   );
   const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -130,7 +135,7 @@ export async function upsertOrderMessage(client: Client, ticketId: string): Prom
   if (!ticket || !order) return;
 
   const payload = order.confirmed
-    ? { embeds: [buildOrderEmbed(order)], components: buildOrderActionRows(ticketId) }
+    ? { embeds: [buildOrderEmbed(order)], components: buildOrderActionRows(ticketId, order.paymentStatus === "PAID") }
     : { embeds: [buildOrderInProgressEmbed(order)], components: [buildOrderInProgressRow()] };
 
   const channel = await client.channels.fetch(ticket.channelId);
@@ -187,11 +192,6 @@ export async function dispatchOrderUpdated(
   }, order.id);
 }
 
-/** Formate un poids en grammes pour affichage (ex: `120.0kg`), meme convention decimale que la reference fournie par l'utilisateur. */
-function formatWeight(grams: number): string {
-  return `${(grams / 1000).toFixed(1)}kg`;
-}
-
 /**
  * Construit l'embed de facture : articles, sous-total/livraison/reduction/total, et le
  * "profil boutique" configure par la guilde (RIB, telephone, message de remerciement,
@@ -213,38 +213,43 @@ async function buildInvoiceEmbed(
   const totalWeightGrams = computeTotalWeightGrams(order);
 
   const embed = new EmbedBuilder()
-    .setTitle(guildName)
+    .setTitle(guildName.slice(0, 256))
     .setColor(order.paymentStatus === "PAID" ? 0x57f287 : 0x5865f2)
     .setDescription(`**Facture n° ${invoiceNumber}**`)
     .addFields(
-      { name: "Entreprise", value: guildName, inline: true },
-      { name: "Commande passée par", value: customerLabel, inline: true },
-      { name: "Date", value: order.createdAt.toLocaleDateString("fr-FR"), inline: true },
-      {
-        name: "Articles de la commande",
-        value:
-          order.items.map((i) => `- ${i.quantity}x ${i.name} — ${(i.unitPrice * i.quantity).toLocaleString("fr-FR")}$`).join("\n") ||
-          "Aucun article",
-      },
-      { name: "Sous-total", value: `${subtotal.toLocaleString("fr-FR")}$`, inline: true },
-      { name: "Livraison facturée", value: `${order.deliveryFee.toLocaleString("fr-FR")}$`, inline: true },
-      { name: "Réduction appliquée", value: `${order.discountPercent}% (-${discountAmount.toLocaleString("fr-FR")}$)`, inline: true },
-      { name: "TOTAL À PAYER", value: `**${grandTotal.toLocaleString("fr-FR")}$**` }
+      { name: "Entreprise", value: guildName.slice(0, 1024), inline: true },
+      { name: "Commande passée par", value: customerLabel.slice(0, 1024), inline: true },
+      { name: "Date", value: order.createdAt.toLocaleDateString("fr-FR"), inline: true }
     );
 
+  // Un champ d'embed est limite a 1024 caracteres : les articles sont repartis sur plusieurs champs.
+  const itemChunks = chunkLines(order.items.map(formatItemLines));
+  (itemChunks.length > 0 ? itemChunks : ["Aucun article"]).forEach((value, index) =>
+    embed.addFields({ name: index === 0 ? "Articles de la commande" : "Articles (suite)", value })
+  );
+  embed.addFields(
+    { name: "Sous-total", value: formatMoney(subtotal), inline: true },
+    { name: "Livraison facturée", value: formatMoney(order.deliveryFee), inline: true },
+    { name: "Réduction appliquée", value: `${order.discountPercent}% (-${formatMoney(discountAmount)})`, inline: true },
+    { name: "TOTAL À PAYER", value: `**${formatMoney(grandTotal)}**` }
+  );
+
   if (totalWeightGrams !== null) {
-    embed.addFields({ name: "Poids total", value: formatWeight(totalWeightGrams), inline: true });
+    const unweighted = countUnweightedItems(order);
+    const partial = unweighted > 0 ? ` (partiel : ${unweighted} article(s) sans poids)` : "";
+    embed.addFields({ name: "Poids total", value: `${formatWeight(totalWeightGrams)}${partial}`, inline: true });
     if (config?.truckCapacityGrams) {
       embed.addFields({ name: "Camions requis", value: String(Math.ceil(totalWeightGrams / config.truckCapacityGrams)), inline: true });
     }
   }
 
-  if (config?.shopRib) embed.addFields({ name: "RIB pour le règlement", value: config.shopRib });
+  // Valeurs deja en base potentiellement plus longues que les limites actuelles des modals : tronquees a l'affichage.
+  if (config?.shopRib) embed.addFields({ name: "RIB pour le règlement", value: config.shopRib.slice(0, 1024) });
 
   const footerLines = [config?.shopThankYouMessage, config?.shopPhone ? `Téléphone : ${config.shopPhone}` : null].filter(
     (line): line is string => Boolean(line)
   );
-  if (footerLines.length > 0) embed.setFooter({ text: footerLines.join("\n") });
+  if (footerLines.length > 0) embed.setFooter({ text: footerLines.join("\n").slice(0, 2048) });
 
   const files: AttachmentBuilder[] = [];
   const banner = await getShopBanner(guildId);
@@ -269,9 +274,9 @@ export async function sendInvoiceForOrder(
   ticket: { id: string; channelId: string; openerId: string | null },
   order: OrderWithItems
 ): Promise<void> {
-  const invoiceNumber = order.invoiceNumber ?? (await setInvoiceNumber(guildId, order.id));
+  const invoiceNumber = order.invoiceNumber ?? (await setInvoiceNumber(guildId, order.id)).invoiceNumber;
 
-  let guildName = "Roxwood Network Entreprise";
+  let guildName = "Entreprise"; // repli neutre si la guilde Discord est introuvable
   let customerLabel = "Client";
   try {
     const guild = await client.guilds.fetch(guildId);

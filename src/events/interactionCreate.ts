@@ -57,13 +57,14 @@ import {
   MAX_QUANTITY,
   addItemFromAnswers,
   getOrCreateOrder,
+  formatMoney,
   getOrderByTicket,
   markConfirmed,
+  markPaid,
   parseQuantity,
   removeItem as removeOrderItem,
   setDeliveryFee,
   setDiscountPercent,
-  setPaymentStatus,
   setStatus as setOrderStatus,
 } from "../services/orderService.js";
 import {
@@ -905,12 +906,28 @@ async function handleOrderMarkPaid(interaction: Interaction, ticketId: string): 
     return;
   }
 
+  const alreadyPaidMessage = "Commande déjà payée : utilisez le bouton Facture pour la renvoyer.";
+  if (order.paymentStatus === "PAID") {
+    await interaction.reply({ content: alreadyPaidMessage, ephemeral: true });
+    return;
+  }
+
   await interaction.deferReply({ ephemeral: true });
-  await setPaymentStatus(order.id, "PAID");
+  // Garde atomique : seul le premier clic passe la commande a PAID, donc seul lui poste la facture.
+  if (!(await markPaid(order.id))) {
+    await interaction.editReply(alreadyPaidMessage);
+    return;
+  }
   await upsertOrderMessage(interaction.client, ticketId);
 
-  const updated = await getOrderByTicket(ticketId);
-  if (updated) await sendInvoiceForOrder(interaction.client, ticket.guildId, ticket, updated);
+  try {
+    const updated = await getOrderByTicket(ticketId);
+    if (updated) await sendInvoiceForOrder(interaction.client, ticket.guildId, ticket, updated);
+  } catch (error) {
+    logger.error(`Echec de l'envoi de la facture pour la commande ${order.id}`, error);
+    await interaction.editReply("Commande marquée payée, mais la facture n'a pas pu être postée : utilisez le bouton Facture pour la renvoyer.");
+    return;
+  }
 
   await interaction.editReply("Commande marquée payée, facture générée.");
 }
@@ -939,7 +956,13 @@ async function handleOrderInvoiceButton(interaction: Interaction, ticketId: stri
   }
 
   await interaction.deferReply({ ephemeral: true });
-  await sendInvoiceForOrder(interaction.client, ticket.guildId, ticket, order);
+  try {
+    await sendInvoiceForOrder(interaction.client, ticket.guildId, ticket, order);
+  } catch (error) {
+    logger.error(`Echec de l'envoi de la facture pour la commande ${order.id}`, error);
+    await interaction.editReply("La facture n'a pas pu être postée (contenu trop long ou erreur Discord). Vérifiez le profil boutique et réessayez.");
+    return;
+  }
   await interaction.editReply("Facture renvoyée.");
 }
 
@@ -958,6 +981,10 @@ async function handleOrderSetDeliveryButton(interaction: Interaction, ticketId: 
   }
 
   const order = await getOrderByTicket(ticketId);
+  if (order?.paymentStatus === "PAID") {
+    await interaction.reply({ content: ORDER_PAID_LOCKED_MESSAGE, ephemeral: true });
+    return;
+  }
   const modal = new ModalBuilder().setCustomId(`order:set-delivery-modal:${ticketId}`).setTitle("Frais de livraison");
   const amountInput = new TextInputBuilder().setCustomId("amount").setLabel("Montant").setStyle(TextInputStyle.Short).setRequired(true);
   amountInput.setValue(String(order?.deliveryFee ?? 0));
@@ -965,8 +992,34 @@ async function handleOrderSetDeliveryButton(interaction: Interaction, ticketId: 
   await interaction.showModal(modal);
 }
 
+const ORDER_PAID_LOCKED_MESSAGE = "La commande est déjà payée, elle ne peut plus être modifiée.";
+
+/**
+ * Garde des soumissions staff sur une commande (modals, menu de retrait) : le ticket doit
+ * appartenir a la guilde de l'interaction et l'utilisateur etre gestionnaire de sa categorie
+ * *au moment de la soumission* (le role a pu etre perdu depuis l'ouverture du modal).
+ * Repond lui-meme en cas de refus et renvoie alors `null`.
+ */
+async function staffTicketForSubmit(
+  interaction: StringSelectMenuInteraction | ModalSubmitInteraction,
+  ticketId: string
+): Promise<NonNullable<Awaited<ReturnType<typeof getTicketById>>> | null> {
+  const ticket = await getTicketById(ticketId);
+  if (!ticket || ticket.guildId !== interaction.guildId) {
+    await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
+    return null;
+  }
+  if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
+    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    return null;
+  }
+  return ticket;
+}
+
 async function handleOrderSetDeliveryModal(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isModalSubmit()) return;
+
+  if (!(await staffTicketForSubmit(interaction, ticketId))) return;
 
   const amount = Number(interaction.fields.getTextInputValue("amount"));
   if (!Number.isInteger(amount) || amount < 0) {
@@ -979,10 +1032,14 @@ async function handleOrderSetDeliveryModal(interaction: Interaction, ticketId: s
     await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
     return;
   }
+  if (order.paymentStatus === "PAID") {
+    await interaction.reply({ content: ORDER_PAID_LOCKED_MESSAGE, ephemeral: true });
+    return;
+  }
 
   await setDeliveryFee(order.id, amount);
   await upsertOrderMessage(interaction.client, ticketId);
-  await interaction.reply({ content: `Livraison définie sur ${amount.toLocaleString("fr-FR")} $.`, ephemeral: true });
+  await interaction.reply({ content: `Livraison définie sur ${formatMoney(amount)}.`, ephemeral: true });
 }
 
 /** Clic sur "Réduction" : modal avec le montant courant pre-rempli. Reserve aux gestionnaires de la categorie du ticket. */
@@ -1000,6 +1057,10 @@ async function handleOrderSetDiscountButton(interaction: Interaction, ticketId: 
   }
 
   const order = await getOrderByTicket(ticketId);
+  if (order?.paymentStatus === "PAID") {
+    await interaction.reply({ content: ORDER_PAID_LOCKED_MESSAGE, ephemeral: true });
+    return;
+  }
   const modal = new ModalBuilder().setCustomId(`order:set-discount-modal:${ticketId}`).setTitle("Réduction");
   const percentInput = new TextInputBuilder().setCustomId("percent").setLabel("Pourcentage (0-100)").setStyle(TextInputStyle.Short).setRequired(true);
   percentInput.setValue(String(order?.discountPercent ?? 0));
@@ -1010,6 +1071,8 @@ async function handleOrderSetDiscountButton(interaction: Interaction, ticketId: 
 async function handleOrderSetDiscountModal(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isModalSubmit()) return;
 
+  if (!(await staffTicketForSubmit(interaction, ticketId))) return;
+
   const percent = Number(interaction.fields.getTextInputValue("percent"));
   if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
     await interaction.reply({ content: "Pourcentage invalide : entre un nombre entier entre 0 et 100.", ephemeral: true });
@@ -1019,6 +1082,10 @@ async function handleOrderSetDiscountModal(interaction: Interaction, ticketId: s
   const order = await getOrderByTicket(ticketId);
   if (!order) {
     await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
+    return;
+  }
+  if (order.paymentStatus === "PAID") {
+    await interaction.reply({ content: ORDER_PAID_LOCKED_MESSAGE, ephemeral: true });
     return;
   }
 
@@ -1049,14 +1116,21 @@ async function handleOrderRemoveItemButton(interaction: Interaction, ticketId: s
     await interaction.reply({ content: "Aucun article dans cette commande.", ephemeral: true });
     return;
   }
+  if (order.paymentStatus === "PAID") {
+    await interaction.reply({ content: ORDER_PAID_LOCKED_MESSAGE, ephemeral: true });
+    return;
+  }
 
   const select = new StringSelectMenuBuilder()
     .setCustomId(`order:remove-item-select:${ticketId}`)
-    .setPlaceholder("Choisir l'article a retirer")
+    .setPlaceholder("Choisir l'article à retirer")
     .addOptions(
       order.items.slice(0, 25).map((item) => ({
         label: `${item.name} x${item.quantity}`.slice(0, 100),
-        description: `${(item.unitPrice * item.quantity).toLocaleString("fr-FR")} $`,
+        // description d'option limitee a 100 caracteres : montant puis reponses du client, tronques
+        description: [formatMoney(item.unitPrice * item.quantity), ...item.answers.map((a) => `${a.question} : ${a.answer}`)]
+          .join(" · ")
+          .slice(0, 100),
         value: item.id,
       }))
     );
@@ -1069,13 +1143,15 @@ async function handleOrderRemoveItemButton(interaction: Interaction, ticketId: s
 async function handleOrderRemoveItemSelect(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isStringSelectMenu()) return;
 
-  const ticket = await getTicketById(ticketId);
-  if (!ticket) {
-    await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
+  if (!(await staffTicketForSubmit(interaction, ticketId))) return;
+
+  const order = await getOrderByTicket(ticketId);
+  if (order?.paymentStatus === "PAID") {
+    await interaction.reply({ content: ORDER_PAID_LOCKED_MESSAGE, ephemeral: true });
     return;
   }
-  if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+  if (!order?.items.some((item) => item.id === interaction.values[0])) {
+    await interaction.reply({ content: "Cet article ne fait plus partie de la commande.", ephemeral: true });
     return;
   }
 
@@ -1369,7 +1445,7 @@ async function handlePanelServiceAddItem(interaction: Interaction): Promise<void
   if (!interaction.isButton()) return;
 
   const modal = new ModalBuilder().setCustomId("panel:service:add-item-modal").setTitle("Ajouter un article");
-  const nameInput = new TextInputBuilder().setCustomId("name").setLabel("Nom").setStyle(TextInputStyle.Short).setRequired(true);
+  const nameInput = new TextInputBuilder().setCustomId("name").setLabel("Nom").setStyle(TextInputStyle.Short).setMaxLength(100).setRequired(true);
   const priceInput = new TextInputBuilder().setCustomId("price").setLabel("Prix").setStyle(TextInputStyle.Short).setRequired(true);
   const descriptionInput = new TextInputBuilder()
     .setCustomId("description")
@@ -1570,18 +1646,20 @@ async function handlePanelServiceSetShopProfile(interaction: Interaction): Promi
   const config = await getGuildConfig(interaction.guildId);
   const modal = new ModalBuilder().setCustomId("panel:service:set-shop-profile-modal").setTitle("Configurer la boutique");
 
-  const ribInput = new TextInputBuilder().setCustomId("rib").setLabel("RIB pour le règlement").setStyle(TextInputStyle.Short).setRequired(false);
-  if (config?.shopRib) ribInput.setValue(config.shopRib);
+  const ribInput = new TextInputBuilder().setCustomId("rib").setLabel("RIB pour le règlement").setStyle(TextInputStyle.Short).setMaxLength(100).setRequired(false);
+  // setValue au-dela de maxLength ferait refuser le modal : on tronque les valeurs deja en base
+  if (config?.shopRib) ribInput.setValue(config.shopRib.slice(0, 100));
 
-  const phoneInput = new TextInputBuilder().setCustomId("phone").setLabel("Téléphone").setStyle(TextInputStyle.Short).setRequired(false);
-  if (config?.shopPhone) phoneInput.setValue(config.shopPhone);
+  const phoneInput = new TextInputBuilder().setCustomId("phone").setLabel("Téléphone").setStyle(TextInputStyle.Short).setMaxLength(100).setRequired(false);
+  if (config?.shopPhone) phoneInput.setValue(config.shopPhone.slice(0, 100));
 
   const messageInput = new TextInputBuilder()
     .setCustomId("thankYouMessage")
     .setLabel("Message de remerciement")
     .setStyle(TextInputStyle.Paragraph)
+    .setMaxLength(1000)
     .setRequired(false);
-  if (config?.shopThankYouMessage) messageInput.setValue(config.shopThankYouMessage);
+  if (config?.shopThankYouMessage) messageInput.setValue(config.shopThankYouMessage.slice(0, 1000));
 
   const truckCapacityInput = new TextInputBuilder()
     .setCustomId("truckCapacityKg")
