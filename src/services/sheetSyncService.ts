@@ -157,6 +157,9 @@ export async function fetchSheetRows(csvUrl: string): Promise<string[][]> {
  * ca evite autant de requetes en base pour retrouver a chaque fois le meme abonnement.
  */
 export async function createSheetSync(guildId: string, subscriptionId: string, rawSheetUrl: string) {
+  // Defense en profondeur : l'abonnement doit etre un `custom` de cette guilde (le menu du panneau ne propose que ceux-la).
+  const target = await prisma.webhookSubscription.findFirst({ where: { id: subscriptionId, guildId, eventType: "custom" }, select: { id: true } });
+  if (!target) throw new Error("Ce webhook personnalisé est introuvable.");
   const sheetUrl = parseGoogleSheetUrl(rawSheetUrl);
   const rows = await fetchSheetRows(sheetUrl);
   // Desactivee tant que l'envoi initial n'est pas fini : sinon le sondage renverrait tout l'historique.

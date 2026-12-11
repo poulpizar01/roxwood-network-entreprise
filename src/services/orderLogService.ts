@@ -9,6 +9,7 @@ import {
   computeGrandTotal,
   computeTotal,
   computeTotalWeightGrams,
+  escapeMemberText,
   getOrderByTicket,
   saveConfirmationMessageId,
   setInvoiceNumber,
@@ -79,6 +80,7 @@ function buildOrderEmbed(order: OrderWithItems): EmbedBuilder {
     .setTitle("Commande")
     .setColor(order.paymentStatus === "PAID" ? 0x57f287 : 0x5865f2)
     .setDescription(itemsDescription(order))
+    .setFooter({ text: "Boutons réservés au staff" })
     .addFields(
       { name: "Statut", value: `**${orderStatusLabel(order.status)}**`, inline: true },
       { name: "Paiement", value: order.paymentStatus === "PAID" ? "**Payée** ✅" : "**Non payée**", inline: true },
@@ -168,7 +170,8 @@ export async function dispatchOrderUpdated(
   ticket: { id: string; channelId: string; openerId: string | null },
   order: OrderWithItems
 ): Promise<void> {
-  await dispatchWebhook(guildId, "order.updated", {
+  // Sans attente : un site lent ne doit pas faire echouer l'interaction (et relancer la commande) ; echec seulement journalise.
+  dispatchWebhook(guildId, "order.updated", {
     orderId: order.id,
     ticketId: ticket.id,
     channelId: ticket.channelId,
@@ -189,7 +192,7 @@ export async function dispatchOrderUpdated(
     discountPercent: order.discountPercent,
     discountAmount: computeDiscountAmount(order),
     total: computeGrandTotal(order),
-  }, order.id);
+  }, order.id).catch((error) => logger.error(`Echec d'envoi du webhook order.updated pour la commande ${order.id}`, error));
 }
 
 /**
@@ -218,7 +221,7 @@ async function buildInvoiceEmbed(
     .setDescription(`**Facture n° ${invoiceNumber}**`)
     .addFields(
       { name: "Entreprise", value: guildName.slice(0, 1024), inline: true },
-      { name: "Commande passée par", value: customerLabel.slice(0, 1024), inline: true },
+      { name: "Commande passée par", value: escapeMemberText(customerLabel).slice(0, 1024), inline: true },
       { name: "Date", value: order.createdAt.toLocaleDateString("fr-FR"), inline: true }
     );
 

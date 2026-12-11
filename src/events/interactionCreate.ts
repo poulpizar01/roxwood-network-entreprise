@@ -7,6 +7,7 @@ import {
   EmbedBuilder,
   ModalBuilder,
   PermissionFlagsBits,
+  type RepliableInteraction,
   RoleSelectMenuBuilder,
   StringSelectMenuBuilder,
   TextInputBuilder,
@@ -184,8 +185,19 @@ async function isStaffInteraction(
  * un admin de test se demander pourquoi ses propres boutons ne repondent pas.
  */
 const NOT_STAFF_MESSAGE =
-  "Tu n'as pas les droits suffisants pour cette action : elle est réservée aux gestionnaires de cette catégorie. " +
-  "Demande à un administrateur de t'ajouter via le panneau (bouton Tickets → Ajouter un rôle de gestion).";
+  "Vous n'avez pas les droits suffisants pour cette action : elle est réservée aux gestionnaires de cette catégorie. " +
+  "Demandez à un administrateur de vous ajouter via le panneau (bouton Tickets → Définir les rôles de gestion).";
+
+/** `getTicketById` limite a la guilde de l'interaction (defense en profondeur : un id d'une autre guilde est traite comme introuvable). */
+async function getGuildTicketById(interaction: { guildId: string | null }, ticketId: string) {
+  const ticket = await getTicketById(ticketId);
+  return ticket && ticket.guildId === interaction.guildId ? ticket : null;
+}
+
+/** Refus pour `isStaffInteraction` : l'ouvreur du ticket (un client) n'a pas à entendre parler de rôles de gestion. */
+function staffDeniedMessage(interaction: { user: { id: string } }, openerId: string | null): string {
+  return openerId === interaction.user.id ? "Ces boutons sont réservés au staff." : NOT_STAFF_MESSAGE;
+}
 
 /**
  * Verifie la permission Discord native "Gerer le serveur" (ManageGuild), comme le fait deja
@@ -203,7 +215,7 @@ function isGuildManager(interaction: MessageComponentInteraction | ModalSubmitIn
 /** Libellé affiché des styles de champ (les valeurs SHORT/PARAGRAPH/QUANTITY restent celles de la base). */
 const FIELD_STYLE_LABELS: Record<string, string> = { SHORT: "texte court", PARAGRAPH: "texte long", QUANTITY: "quantité" };
 
-const NOT_GUILD_MANAGER_MESSAGE = "Tu n'as pas les droits suffisants pour cette action : elle est réservée aux membres avec la permission \"Gérer le serveur\".";
+const NOT_GUILD_MANAGER_MESSAGE = "Vous n'avez pas les droits suffisants pour cette action : elle est réservée aux membres avec la permission \"Gérer le serveur\".";
 
 /** Message d'erreur commun aux champs numeriques entiers (voir `parseBoundedInt`). */
 function invalidIntegerMessage(label: string, max = MAX_DB_INT): string {
@@ -231,6 +243,26 @@ async function vetAssignableRole(interaction: RoleSelectMenuInteraction, roleId:
   );
 }
 
+/**
+ * Traduit une erreur en message affichable : les refus de permission Discord (50013 Missing
+ * Permissions, 50001 Missing Access) disent quoi corriger, le reste reste generique.
+ */
+export function describeInteractionError(error: unknown, channelId?: string | null, fallback = "Une erreur est survenue."): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 50013 || code === 50001) {
+    return `Le bot n'a pas la permission nécessaire dans ${channelId ? `le salon <#${channelId}>` : "ce salon"} (voir les permissions du rôle du bot).`;
+  }
+  return fallback;
+}
+
+/** Repond a l'utilisateur apres une erreur, que l'interaction ait deja ete accusee ou non ; un echec d'envoi est ignore. */
+async function replyWithError(interaction: RepliableInteraction, error: unknown, fallback?: string): Promise<void> {
+  const payload = { content: describeInteractionError(error, interaction.channelId, fallback), ephemeral: true };
+  // Apres un deferReply, le premier followUp remplace le "reflechit..." ; apres un deferUpdate, il s'ajoute sans ecraser le message.
+  const send = interaction.replied || interaction.deferred ? interaction.followUp(payload) : interaction.reply(payload);
+  await send.catch((e) => logger.error("Impossible de répondre à l'utilisateur après une erreur", e));
+}
+
 /** Route une commande slash vers son `Command.execute`, avec gestion d'erreur generique commune a toutes les commandes. */
 async function handleChatInputCommand(interaction: Interaction): Promise<void> {
   if (!interaction.isChatInputCommand()) return;
@@ -242,12 +274,7 @@ async function handleChatInputCommand(interaction: Interaction): Promise<void> {
     await command.execute(interaction);
   } catch (error) {
     logger.error(`Erreur lors de l'execution de /${interaction.commandName}`, error);
-    const payload = { content: "Une erreur est survenue lors de l'exécution de la commande.", ephemeral: true };
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp(payload);
-    } else {
-      await interaction.reply(payload);
-    }
+    await replyWithError(interaction, error, "Une erreur est survenue lors de l'exécution de la commande.");
   }
 }
 
@@ -431,7 +458,7 @@ async function handleRecruitmentFinishAttachments(interaction: Interaction, tick
 const finishingAttachments = new Set<string>();
 
 async function finishRecruitmentAttachments(interaction: ButtonInteraction, ticketId: string): Promise<void> {
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket || ticket.type !== "RECRUITMENT") {
     await interaction.reply({ content: "Candidature introuvable.", ephemeral: true });
     return;
@@ -516,19 +543,20 @@ async function finishRecruitmentAttachments(interaction: ButtonInteraction, tick
 async function handleRecruitmentAssign(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isButton()) return;
 
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket) {
     await interaction.reply({ content: "Candidature introuvable.", ephemeral: true });
     return;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
 
+  await interaction.deferReply({ ephemeral: true });
   await assignRecruiter(ticketId, interaction.user.id);
   await refreshRecruitmentLogMessage(interaction.client, ticketId);
-  await interaction.reply({ content: "Vous êtes assigné à cette candidature.", ephemeral: true });
+  await interaction.editReply({ content: "Vous êtes assigné à cette candidature." });
 }
 
 /**
@@ -539,13 +567,13 @@ async function handleRecruitmentAssign(interaction: Interaction, ticketId: strin
 async function handleRecruitmentStatusButton(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isButton()) return;
 
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket) {
     await interaction.reply({ content: "Candidature introuvable.", ephemeral: true });
     return;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
 
@@ -568,17 +596,18 @@ async function handleRecruitmentStatusButton(interaction: Interaction, ticketId:
 async function handleRecruitmentSetStatus(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isStringSelectMenu()) return;
 
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket) {
     await interaction.reply({ content: "Candidature introuvable.", ephemeral: true });
     return;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
 
   const status = interaction.values[0] as (typeof RECRUITMENT_STATUS_CHOICES)[number]["value"];
+  await interaction.deferUpdate();
   await setApplicationStatus(ticketId, status);
   await refreshRecruitmentLogMessage(interaction.client, ticketId);
 
@@ -590,7 +619,7 @@ async function handleRecruitmentSetStatus(interaction: Interaction, ticketId: st
     await closeTicketIfRejected(interaction, ticketId);
   }
 
-  await interaction.update({ content: `Statut mis à jour : **${recruitmentStatusLabel(status)}**`, components: [] });
+  await interaction.editReply({ content: `Statut mis à jour : **${recruitmentStatusLabel(status)}**`, components: [] });
 }
 
 /**
@@ -607,7 +636,7 @@ async function handleRecruitmentSetStatus(interaction: Interaction, ticketId: st
  * ticket est deja ferme (evite un message en double si le statut est change plusieurs fois).
  */
 async function closeTicketIfRejected(interaction: ButtonInteraction | StringSelectMenuInteraction, ticketId: string): Promise<void> {
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket || ticket.status !== "OPEN") return;
 
   await markTicketClosed(ticket.channelId, ticket.guildId);
@@ -822,13 +851,13 @@ async function handleOrderAddMore(interaction: Interaction, staffTicketId?: stri
 
   // `order:staff-add:<ticketId>` (message de suivi) : staff uniquement. L'ancien `order:add-more`,
   // encore present sur les messages deja postes, est route ici avec les memes gardes.
-  const ticket = staffTicketId ? await getTicketById(staffTicketId) : await getTicketByChannel(interaction.channelId);
+  const ticket = staffTicketId ? await getGuildTicketById(interaction, staffTicketId) : await getTicketByChannel(interaction.channelId);
   if (!ticket || ticket.type !== "SERVICE") {
     await interaction.reply({ content: "Ce salon n'est pas rattaché à une commande.", ephemeral: true });
     return;
   }
   if (staffTicketId && !(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
   const refusal = await orderEditRefusal(interaction, ticket);
@@ -878,8 +907,9 @@ async function handleOrderConfirm(interaction: Interaction): Promise<void> {
     return;
   }
 
+  await interaction.deferReply({ ephemeral: true });
   if (!(await markConfirmed(order.id))) {
-    await interaction.reply({ content: "La commande est déjà validée.", ephemeral: true });
+    await interaction.editReply({ content: "La commande est déjà validée." });
     return;
   }
   await upsertOrderMessage(interaction.client, ticket.id);
@@ -891,7 +921,7 @@ async function handleOrderConfirm(interaction: Interaction): Promise<void> {
   if (interaction.channel?.isTextBased() && !interaction.channel.isDMBased()) {
     await interaction.channel.send(mentions ? `${mentions} Nouvelle commande à traiter.` : "Nouvelle commande à traiter.");
   }
-  await interaction.reply({ content: "Commande validée, le staff a été notifié.", ephemeral: true });
+  await interaction.editReply({ content: "Commande validée, le staff a été notifié." });
 }
 
 /**
@@ -901,13 +931,13 @@ async function handleOrderConfirm(interaction: Interaction): Promise<void> {
 async function handleOrderStatusButton(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isButton()) return;
 
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket) {
     await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
     return;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
 
@@ -925,13 +955,13 @@ async function handleOrderStatusButton(interaction: Interaction, ticketId: strin
 async function handleOrderSetStatus(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isStringSelectMenu()) return;
 
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket) {
     await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
     return;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
 
@@ -942,10 +972,11 @@ async function handleOrderSetStatus(interaction: Interaction, ticketId: string):
   }
 
   const status = interaction.values[0] as (typeof ORDER_STATUS_CHOICES)[number]["value"];
+  await interaction.deferUpdate();
   await setOrderStatus(order.id, status);
   await upsertOrderMessage(interaction.client, ticketId);
 
-  await interaction.update({ content: `Statut mis à jour : **${orderStatusLabel(status)}**`, components: [] });
+  await interaction.editReply({ content: `Statut mis à jour : **${orderStatusLabel(status)}**`, components: [] });
 }
 
 /**
@@ -957,13 +988,13 @@ async function handleOrderSetStatus(interaction: Interaction, ticketId: string):
 async function handleOrderMarkPaid(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isButton()) return;
 
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket) {
     await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
     return;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
 
@@ -1006,13 +1037,13 @@ async function handleOrderMarkPaid(interaction: Interaction, ticketId: string): 
 async function handleOrderInvoiceButton(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isButton()) return;
 
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket) {
     await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
     return;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
 
@@ -1037,13 +1068,13 @@ async function handleOrderInvoiceButton(interaction: Interaction, ticketId: stri
 async function handleOrderSetDeliveryButton(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isButton()) return;
 
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket) {
     await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
     return;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
 
@@ -1070,14 +1101,14 @@ const ORDER_PAID_LOCKED_MESSAGE = "La commande est déjà payée, elle ne peut p
 async function staffTicketForSubmit(
   interaction: StringSelectMenuInteraction | ModalSubmitInteraction,
   ticketId: string
-): Promise<NonNullable<Awaited<ReturnType<typeof getTicketById>>> | null> {
-  const ticket = await getTicketById(ticketId);
+): Promise<NonNullable<Awaited<ReturnType<typeof getGuildTicketById>>> | null> {
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket || ticket.guildId !== interaction.guildId) {
     await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
     return null;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return null;
   }
   return ticket;
@@ -1113,13 +1144,13 @@ async function handleOrderSetDeliveryModal(interaction: Interaction, ticketId: s
 async function handleOrderSetDiscountButton(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isButton()) return;
 
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket) {
     await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
     return;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
 
@@ -1168,13 +1199,13 @@ async function handleOrderSetDiscountModal(interaction: Interaction, ticketId: s
 async function handleOrderRemoveItemButton(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isButton()) return;
 
-  const ticket = await getTicketById(ticketId);
+  const ticket = await getGuildTicketById(interaction, ticketId);
   if (!ticket) {
     await interaction.reply({ content: "Commande introuvable.", ephemeral: true });
     return;
   }
   if (!(await isStaffInteraction(interaction, ticket.categoryId))) {
-    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    await interaction.reply({ content: staffDeniedMessage(interaction, ticket.openerId), ephemeral: true });
     return;
   }
 
@@ -1222,7 +1253,7 @@ async function handleOrderRemoveItemSelect(interaction: Interaction, ticketId: s
     return;
   }
 
-  await removeOrderItem(interaction.values[0]);
+  await removeOrderItem(order.id, interaction.values[0]);
   await upsertOrderMessage(interaction.client, ticketId);
 
   await interaction.update({ content: "Article retiré de la commande.", components: [] });
@@ -1355,14 +1386,14 @@ async function handleAbsenceSubmitForm(interaction: Interaction): Promise<void> 
     return;
   }
 
+  await interaction.deferReply({ ephemeral: true });
   const request = await createAbsenceRequest(interaction.guildId, interaction.user.id, startDate, endDate, reason);
   const posted = await postAbsenceRequest(interaction.client, interaction.guildId, request);
 
-  await interaction.reply({
+  await interaction.editReply({
     content: posted
       ? `Demande d'absence envoyée (${formatFrenchDate(startDate)} → ${formatFrenchDate(endDate)}), en attente de validation.`
       : "Votre demande est enregistrée, mais elle n'a pas pu être postée dans le salon de suivi (non configuré ou inaccessible). Inutile de la redéposer : veuillez prévenir un administrateur.",
-    ephemeral: true,
   });
 }
 
@@ -1454,7 +1485,7 @@ async function handleAbsenceResolve(interaction: Interaction, requestId: string,
   // la vraie garantie contre un double traitement simultane vient de la mise a jour
   // conditionnelle dans `resolveAbsenceRequest` elle-meme (`updateMany` atomique).
   const request = await getAbsenceRequest(requestId);
-  if (!request || request.status !== "PENDING") {
+  if (!request || request.guildId !== interaction.guildId || request.status !== "PENDING") {
     await interaction.reply({ content: "Cette demande a déjà été traitée.", ephemeral: true });
     return;
   }
@@ -1463,9 +1494,10 @@ async function handleAbsenceResolve(interaction: Interaction, requestId: string,
     return;
   }
 
-  const resolved = await resolveAbsenceRequest(requestId, interaction.user.id, status);
+  await interaction.deferReply({ ephemeral: true });
+  const resolved = await resolveAbsenceRequest(requestId, interaction.user.id, status, interaction.guildId);
   if (!resolved) {
-    await interaction.reply({ content: "Cette demande a déjà été traitée.", ephemeral: true });
+    await interaction.editReply({ content: "Cette demande a déjà été traitée." });
     return;
   }
   await refreshAbsenceMessage(interaction.client, requestId);
@@ -1477,7 +1509,7 @@ async function handleAbsenceResolve(interaction: Interaction, requestId: string,
   } catch (error) {
     logger.warn(`Message privé impossible pour la demande d'absence ${requestId}`, error);
   }
-  await interaction.reply({ content: status === "ACCEPTED" ? "Demande acceptée." : "Demande refusée.", ephemeral: true });
+  await interaction.editReply({ content: status === "ACCEPTED" ? "Demande acceptée." : "Demande refusée." });
 }
 
 /** Clic sur "Définir la catégorie" (Service client) : menu natif Discord pour choisir la catégorie. */
@@ -2846,8 +2878,6 @@ export async function onInteractionCreate(interaction: Interaction): Promise<voi
     }
   } catch (error) {
     logger.error("Erreur lors du traitement d'une interaction", error);
-    if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
-      await interaction.reply({ content: "Une erreur est survenue.", ephemeral: true }).catch(() => undefined);
-    }
+    if (interaction.isRepliable()) await replyWithError(interaction, error);
   }
 }

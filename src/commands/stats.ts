@@ -1,4 +1,4 @@
-import { EmbedBuilder, SlashCommandBuilder } from "discord.js";
+import { EmbedBuilder, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import type { Command } from "./types.js";
 import { prisma } from "../db/prisma.js";
 
@@ -11,10 +11,16 @@ export const statsCommand: Command = {
   data: new SlashCommandBuilder()
     .setName("stats")
     .setDescription("Statistiques des tickets")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((sub) => sub.setName("overview").setDescription("Vue d'ensemble des tickets")) as SlashCommandBuilder,
 
   async execute(interaction) {
     if (!interaction.inGuild()) return;
+    // Revérifié ici : un admin peut ouvrir /stats à un autre rôle dans Intégrations.
+    if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
+      await interaction.reply({ content: "Cette commande est réservée aux membres avec la permission « Gérer le serveur ».", ephemeral: true });
+      return;
+    }
 
     const [open, closed] = await Promise.all([
       prisma.ticket.count({ where: { guildId: interaction.guildId, status: "OPEN" } }),
@@ -44,6 +50,6 @@ export const statsCommand: Command = {
       )
       .setColor(0x5865f2);
 
-    await interaction.reply({ embeds: [embed] });
+    await interaction.reply({ embeds: [embed], ephemeral: true });
   },
 };

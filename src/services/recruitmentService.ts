@@ -47,6 +47,11 @@ async function dispatchRecruitmentUpdated(ticketId: string): Promise<void> {
   }, ticketId);
 }
 
+/** Webhook sans attente (le site peut etre lent, l'interaction Discord ne doit pas le suivre) : un echec est seulement journalise. */
+function notifyRecruitmentUpdated(ticketId: string): void {
+  dispatchRecruitmentUpdated(ticketId).catch((error) => logger.error(`Echec d'envoi du webhook recruitment.updated pour le ticket ${ticketId}`, error));
+}
+
 /**
  * Cree la candidature associee a un ticket, juste apres sa detection (voir `onChannelCreate`).
  * Statut initial PENDING par defaut (valeur par defaut du schema Prisma).
@@ -95,7 +100,7 @@ export async function saveAnswers(ticketId: string, answers: { question: string;
   });
   if (!claimed) return null;
 
-  dispatchRecruitmentUpdated(ticketId).catch((error) => logger.error(`Echec d'envoi du webhook recruitment.updated pour le ticket ${ticketId}`, error));
+  notifyRecruitmentUpdated(ticketId);
   return prisma.recruitmentApplication.findUniqueOrThrow({
     where: { id: application.id },
     include: { answers: true, attachments: true },
@@ -109,14 +114,14 @@ export async function setStatus(ticketId: string, status: ApplicationStatus) {
   // aussi via le monitoring) le rouvre, sinon la retention purgerait les pieces jointes d'un candidat accepte.
   if (previous?.status === "REJECTED" && status !== "REJECTED") await reopenTicket(ticketId);
   const updated = await prisma.recruitmentApplication.update({ where: { ticketId }, data: { status } });
-  await dispatchRecruitmentUpdated(ticketId);
+  notifyRecruitmentUpdated(ticketId);
   return updated;
 }
 
 /** Assigne un membre du staff comme recruteur responsable de cette candidature (reassignation possible). */
 export async function assignRecruiter(ticketId: string, recruiterId: string) {
   const updated = await prisma.recruitmentApplication.update({ where: { ticketId }, data: { recruiterId } });
-  await dispatchRecruitmentUpdated(ticketId);
+  notifyRecruitmentUpdated(ticketId);
   return updated;
 }
 
@@ -172,7 +177,7 @@ export async function addAttachments(
     await prisma.recruitmentAttachment.deleteMany({ where: { id: { in: created.map((row) => row.id) } } }).catch(() => {});
     throw failure.reason;
   }
-  await dispatchRecruitmentUpdated(ticketId);
+  notifyRecruitmentUpdated(ticketId);
   return created;
 }
 

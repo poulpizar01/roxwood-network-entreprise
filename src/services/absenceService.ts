@@ -1,6 +1,7 @@
 import type { AbsenceRequest, AbsenceStatus } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { dispatchWebhook } from "./webhookDispatcher.js";
+import { logger } from "../utils/logger.js";
 
 /**
  * Service dedie aux demandes d'absence : declarees par un membre via le panneau
@@ -65,8 +66,9 @@ export function formatFrenchDate(date: Date): string {
  * planning n'a donc qu'un type d'evenement a ecouter pour toujours avoir la derniere version
  * de n'importe quelle demande, sans avoir a fusionner plusieurs evenements lui-meme.
  */
-async function dispatchAbsenceUpdated(request: AbsenceRequest): Promise<void> {
-  await dispatchWebhook(request.guildId, "absence.updated", {
+function dispatchAbsenceUpdated(request: AbsenceRequest): void {
+  // Sans attente : un site lent ne doit pas faire echouer l'interaction (et relancer la demande) ; echec seulement journalise.
+  dispatchWebhook(request.guildId, "absence.updated", {
     requestId: request.id,
     requesterId: request.requesterId,
     startDate: request.startDate.toISOString(),
@@ -75,7 +77,7 @@ async function dispatchAbsenceUpdated(request: AbsenceRequest): Promise<void> {
     status: request.status,
     resolverId: request.resolverId,
     resolvedAt: request.resolvedAt?.toISOString() ?? null,
-  }, request.id);
+  }, request.id).catch((error) => logger.error(`Echec d'envoi du webhook absence.updated pour la demande ${request.id}`, error));
 }
 
 /** Cree une demande d'absence (statut PENDING par defaut). */
@@ -87,7 +89,7 @@ export async function createAbsenceRequest(
   reason: string
 ) {
   const request = await prisma.absenceRequest.create({ data: { guildId, requesterId, startDate, endDate, reason } });
-  await dispatchAbsenceUpdated(request);
+  dispatchAbsenceUpdated(request);
   return request;
 }
 
@@ -103,15 +105,15 @@ export async function saveAbsenceMessageRef(id: string, messageId: string) {
  * simultanement, un seul appel trouve effectivement une ligne PENDING a modifier — l'autre
  * recoit `null` et sait qu'il est arrive trop tard, sans ecraser la decision du premier.
  */
-export async function resolveAbsenceRequest(id: string, resolverId: string, status: AbsenceStatus) {
+export async function resolveAbsenceRequest(id: string, resolverId: string, status: AbsenceStatus, guildId: string) {
   const { count } = await prisma.absenceRequest.updateMany({
-    where: { id, status: "PENDING" },
+    where: { id, guildId, status: "PENDING" },
     data: { status, resolverId, resolvedAt: new Date() },
   });
   if (count === 0) return null;
 
   const request = await prisma.absenceRequest.findUniqueOrThrow({ where: { id } });
-  await dispatchAbsenceUpdated(request);
+  dispatchAbsenceUpdated(request);
   return request;
 }
 

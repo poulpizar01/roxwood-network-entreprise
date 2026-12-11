@@ -43,7 +43,8 @@ export async function addItem(guildId: string, data: { name: string; price: numb
  * dev local (pas de CDN), et sans effet si l'article n'avait pas de photo.
  */
 export async function removeItem(guildId: string, id: string) {
-  await prisma.catalogItem.deleteMany({ where: { id, guildId } });
+  const { count } = await prisma.catalogItem.deleteMany({ where: { id, guildId } });
+  if (count === 0) return; // article d'une autre guilde ou deja supprime : son image n'est pas touchee
   // image supprimee apres la ligne : un echec CDN ne doit pas laisser une ligne sans image ni l'inverse
   await deleteStoredImage(`catalog-items/${id}`);
 }

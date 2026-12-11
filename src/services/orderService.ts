@@ -1,4 +1,5 @@
 import type { CatalogItem, CatalogItemField, OrderStatus, PaymentStatus } from "@prisma/client";
+import { escapeMarkdown } from "discord.js";
 import { prisma } from "../db/prisma.js";
 
 /**
@@ -95,8 +96,8 @@ export async function addItem(orderId: string, catalogItem: CatalogItem, quantit
 }
 
 /** Retire une ligne de commande (correction staff, bouton "Retirer un article"). */
-export async function removeItem(orderItemId: string) {
-  await prisma.orderItem.delete({ where: { id: orderItemId } });
+export async function removeItem(orderId: string, orderItemId: string) {
+  await prisma.orderItem.deleteMany({ where: { id: orderItemId, orderId } });
 }
 
 /**
@@ -200,6 +201,11 @@ export function countUnweightedItems(order: { items: { weightGrams: number | nul
   return order.items.filter((item) => item.weightGrams === null).length;
 }
 
+/** Texte saisi par un membre, affiche dans un embed : markdown neutralise, liens masques `[texte](url)` compris (non couverts par `escapeMarkdown`). */
+export function escapeMemberText(text: string): string {
+  return escapeMarkdown(text).replace(/[[\]]/g, "\\$&");
+}
+
 /** Decoupe des lignes en blocs de `max` caracteres au plus (limite d'un champ d'embed), une ligne trop longue etant tronquee. */
 export function chunkLines(lines: string[], max = 1024): string[] {
   const chunks: string[] = [];
@@ -225,7 +231,7 @@ export function formatItemLines(item: {
   answers: { question: string; answer: string }[];
 }): string {
   const head = `**${item.name.slice(0, 200)}** x${item.quantity} — ${formatMoney(item.unitPrice * item.quantity)}`;
-  const answers = item.answers.map((a) => `> ${a.question.slice(0, 100)} : ${a.answer.slice(0, 300)}`);
+  const answers = item.answers.map((a) => `> ${a.question.slice(0, 100)} : ${escapeMemberText(a.answer.slice(0, 300))}`);
   return [head, ...answers].join("\n");
 }
 

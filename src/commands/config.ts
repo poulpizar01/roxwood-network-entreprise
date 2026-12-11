@@ -30,6 +30,11 @@ export const configCommand: Command = {
 
   async execute(interaction) {
     if (!interaction.inGuild()) return;
+    // Revérifié ici : un admin peut ouvrir /config à un autre rôle dans Intégrations, sans lui donner « Gérer le serveur ».
+    if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
+      await interaction.reply({ content: "Cette commande est réservée aux membres avec la permission « Gérer le serveur ».", ephemeral: true });
+      return;
+    }
     const sub = interaction.options.getSubcommand();
 
     if (sub === "set-panel-channel") {

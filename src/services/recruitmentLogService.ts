@@ -1,5 +1,6 @@
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type Client } from "discord.js";
 import { addAttachments, getApplication, getApplicationSummary, saveLogMessageRef, setAttachmentDiscordUrls } from "./recruitmentService.js";
+import { escapeMemberText } from "./orderService.js";
 import { getTicketById } from "./ticketService.js";
 import { getGuildConfig, setRecruitmentStatusMessageId } from "./guildConfigService.js";
 import { prisma } from "../db/prisma.js";
@@ -69,6 +70,7 @@ export function buildRecruitmentEmbed(
   const embed = new EmbedBuilder()
     .setTitle("Candidature")
     .setColor(0x5865f2)
+    .setFooter({ text: "Boutons réservés au staff" })
     .addFields(
       { name: "Candidat", value: ticket.openerId ? `<@${ticket.openerId}>` : "inconnu", inline: true },
       { name: "Ticket", value: `<#${ticket.channelId}>`, inline: true },
@@ -76,7 +78,7 @@ export function buildRecruitmentEmbed(
       { name: "Recruteur", value: application.recruiterId ? `<@${application.recruiterId}>` : "non assigné", inline: true },
       // Limites d'embed Discord (nom 256, valeur 1024) : les reponses deja en base peuvent depasser
       // les 1000 car. du modal actuel ; sans troncature l'envoi du recap echouerait.
-      ...application.answers.map((a) => ({ name: a.question.slice(0, 256), value: a.answer.slice(0, MAX_ANSWER_LENGTH) || "-" }))
+      ...application.answers.map((a) => ({ name: a.question.slice(0, 256), value: escapeMemberText(a.answer.slice(0, MAX_ANSWER_LENGTH)) || "-" }))
     );
 
   const imageEmbeds: EmbedBuilder[] = [];
@@ -85,7 +87,7 @@ export function buildRecruitmentEmbed(
   } else {
     embed.addFields({
       name: "Pièces jointes",
-      value: application.attachments.map((a, i) => a.filename || `Fichier ${i + 1}`).join("\n"),
+      value: application.attachments.map((a, i) => escapeMemberText(a.filename) || `Fichier ${i + 1}`).join("\n"),
     });
 
     for (const a of application.attachments) {

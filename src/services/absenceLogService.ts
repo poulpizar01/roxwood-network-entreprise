@@ -1,6 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, type Client } from "discord.js";
 import type { AbsenceStatus } from "@prisma/client";
 import { formatFrenchDate, saveAbsenceMessageRef } from "./absenceService.js";
+import { escapeMemberText } from "./orderService.js";
 import { getGuildConfig } from "./guildConfigService.js";
 import { logger } from "../utils/logger.js";
 import { prisma } from "../db/prisma.js";
@@ -37,7 +38,7 @@ export function buildAbsenceEmbed(request: AbsenceRequestData): EmbedBuilder {
       { name: "Statut", value: `**${STATUS_LABELS[request.status]}**`, inline: true },
       { name: "Du", value: formatFrenchDate(request.startDate), inline: true },
       { name: "Au", value: formatFrenchDate(request.endDate), inline: true },
-      { name: "Motif", value: request.reason.slice(0, 1024) }
+      { name: "Motif", value: escapeMemberText(request.reason).slice(0, 1024) }
     );
 
   if (request.resolverId) {
