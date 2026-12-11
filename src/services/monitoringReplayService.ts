@@ -24,7 +24,7 @@ import { traiterMessageSuivi } from "./monitoringService.js";
  * rejouee par Discord lui-meme).
  */
 
-/** Plus vieux, le site daterait mal un message (au-dela de 4 jours il le range a l'heure du rejeu) : on le saute. */
+/** Plus vieux que 3 jours, on saute le message : le site range un log de plus de 4 jours a l'heure du rejeu (3 j = marge d'un jour). */
 const AGE_MAX_MS = 3 * 24 * 3600 * 1000;
 /** Site en panne : apres ce nombre d'echecs de suite, inutile d'envoyer le reste, le prochain demarrage reprendra. */
 const ECHECS_MAX = 3;
