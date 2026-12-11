@@ -107,7 +107,7 @@ function buildOrderActionRows(ticketId: string): ActionRowBuilder<ButtonBuilder>
     new ButtonBuilder().setCustomId(`order:invoice:${ticketId}`).setLabel("Facture").setStyle(ButtonStyle.Secondary)
   );
   const row2 = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId("order:add-more").setLabel("Ajouter un article").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`order:staff-add:${ticketId}`).setLabel("Ajouter un article").setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(`order:remove-item:${ticketId}`).setLabel("Retirer un article").setStyle(ButtonStyle.Danger)
   );
   const row3 = new ActionRowBuilder<ButtonBuilder>().addComponents(

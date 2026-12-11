@@ -12,6 +12,7 @@ import {
   TextInputBuilder,
   TextInputStyle,
   type ButtonInteraction,
+  type ModalSubmitInteraction,
   type Interaction,
   type Message,
   type StringSelectMenuInteraction,
@@ -53,10 +54,12 @@ import {
   setItemWeight,
 } from "../services/catalogService.js";
 import {
+  MAX_QUANTITY,
   addItemFromAnswers,
   getOrCreateOrder,
   getOrderByTicket,
   markConfirmed,
+  parseQuantity,
   removeItem as removeOrderItem,
   setDeliveryFee,
   setDiscountPercent,
@@ -157,7 +160,7 @@ import {
  * ici pour eviter un appel reseau supplementaire (`guild.members.fetch`) a chaque clic.
  */
 async function isStaffInteraction(
-  interaction: ButtonInteraction | StringSelectMenuInteraction,
+  interaction: ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction,
   categoryId: string
 ): Promise<boolean> {
   if (!interaction.guildId || !interaction.member) return false;
@@ -556,6 +559,23 @@ async function closeTicketIfRejected(interaction: ButtonInteraction | StringSele
 }
 
 /**
+ * Garde commune aux etapes d'ajout d'article (menu, "Continuer", formulaire, "Ajouter un
+ * article") : une commande payee est figee, une commande validee n'est modifiable que par le
+ * staff. Renvoie le message de refus, ou `null` si l'ajout est permis.
+ */
+async function orderEditRefusal(
+  interaction: ButtonInteraction | StringSelectMenuInteraction | ModalSubmitInteraction,
+  ticket: { id: string; categoryId: string }
+): Promise<string | null> {
+  const order = await getOrderByTicket(ticket.id);
+  if (order?.paymentStatus === "PAID") return "La commande est déjà payée, elle ne peut plus être modifiée.";
+  if (order?.confirmed && !(await isStaffInteraction(interaction, ticket.categoryId))) {
+    return "La commande est déjà validée : seul le staff peut encore la modifier.";
+  }
+  return null;
+}
+
+/**
  * Selection d'un article dans le menu deroulant du catalogue : affiche un embed de
  * confirmation (nom, description complete, prix, photo) avant d'ouvrir le formulaire —
  * Discord n'autorise qu'une seule reponse par interaction (soit un modal, soit un
@@ -564,6 +584,17 @@ async function closeTicketIfRejected(interaction: ButtonInteraction | StringSele
  */
 async function handleOrderSelectItem(interaction: Interaction): Promise<void> {
   if (!interaction.isStringSelectMenu()) return;
+
+  const ticket = await getTicketByChannel(interaction.channelId);
+  if (!ticket || ticket.type !== "SERVICE") {
+    await interaction.reply({ content: "Ce salon n'est pas rattaché à une commande.", ephemeral: true });
+    return;
+  }
+  const refusal = await orderEditRefusal(interaction, ticket);
+  if (refusal) {
+    await interaction.reply({ content: refusal, ephemeral: true });
+    return;
+  }
 
   const catalogItemId = interaction.values[0];
   const item = await getItem(interaction.guildId!, catalogItemId);
@@ -602,6 +633,17 @@ async function handleOrderSelectItem(interaction: Interaction): Promise<void> {
  */
 async function handleOrderConfirmItem(interaction: Interaction, catalogItemId: string): Promise<void> {
   if (!interaction.isButton() || !interaction.guildId) return;
+
+  const ticket = await getTicketByChannel(interaction.channelId);
+  if (!ticket || ticket.type !== "SERVICE") {
+    await interaction.reply({ content: "Ce salon n'est pas rattaché à une commande.", ephemeral: true });
+    return;
+  }
+  const refusal = await orderEditRefusal(interaction, ticket);
+  if (refusal) {
+    await interaction.reply({ content: refusal, ephemeral: true });
+    return;
+  }
 
   const item = await getItem(interaction.guildId, catalogItemId);
   if (!item) {
@@ -658,11 +700,44 @@ async function handleOrderSubmitItem(interaction: Interaction, catalogItemId: st
     return;
   }
 
+  const refusal = await orderEditRefusal(interaction, ticket);
+  if (refusal) {
+    await interaction.reply({ content: refusal, ephemeral: true });
+    return;
+  }
+
+  // Lecture tolerante : si le staff a ajoute un champ pendant la saisie, le modal ouvert ne
+  // l'a pas et getTextInputValue leverait ; on redemande plutot que d'echouer.
+  const readField = (id: string): string | null => {
+    try {
+      return interaction.fields.getTextInputValue(id);
+    } catch {
+      return null;
+    }
+  };
+  const answers: { field: (typeof item.fields)[number]; value: string }[] = [];
+  for (const field of item.fields) {
+    const value = readField(field.id);
+    if (value === null) {
+      await interaction.reply({ content: "Cet article a été modifié pendant la saisie, veuillez recommencer depuis le menu.", ephemeral: true });
+      return;
+    }
+    answers.push({ field, value });
+  }
+  if (item.fields.length === 0 && readField("confirm")?.trim().toLowerCase() !== "oui") {
+    await interaction.reply({ content: "Article non ajouté : saisissez « oui » pour confirmer.", ephemeral: true });
+    return;
+  }
+  const quantityAnswer = answers.find((a) => a.field.style === "QUANTITY");
+  if (quantityAnswer && parseQuantity(quantityAnswer.value) === null) {
+    await interaction.reply({
+      content: `Quantité invalide : entre un nombre entier entre 1 et ${MAX_QUANTITY.toLocaleString("fr-FR")}, sans virgule ni point.`,
+      ephemeral: true,
+    });
+    return;
+  }
+
   const order = await getOrCreateOrder(ticket.id);
-  const answers = item.fields.map((field) => ({
-    field,
-    value: interaction.fields.getTextInputValue(field.id),
-  }));
   await addItemFromAnswers(order.id, item, answers);
   await upsertOrderMessage(interaction.client, ticket.id);
 
@@ -675,8 +750,25 @@ async function handleOrderSubmitItem(interaction: Interaction, catalogItemId: st
  * nouveau menu a chaque fois. Utilise a la fois par le client (avant validation) et par le
  * staff (correction apres validation, meme bouton reutilise sur le message de suivi).
  */
-async function handleOrderAddMore(interaction: Interaction): Promise<void> {
+async function handleOrderAddMore(interaction: Interaction, staffTicketId?: string): Promise<void> {
   if (!interaction.isButton()) return;
+
+  // `order:staff-add:<ticketId>` (message de suivi) : staff uniquement. L'ancien `order:add-more`,
+  // encore present sur les messages deja postes, est route ici avec les memes gardes.
+  const ticket = staffTicketId ? await getTicketById(staffTicketId) : await getTicketByChannel(interaction.channelId);
+  if (!ticket || ticket.type !== "SERVICE") {
+    await interaction.reply({ content: "Ce salon n'est pas rattaché à une commande.", ephemeral: true });
+    return;
+  }
+  if (staffTicketId && !(await isStaffInteraction(interaction, ticket.categoryId))) {
+    await interaction.reply({ content: NOT_STAFF_MESSAGE, ephemeral: true });
+    return;
+  }
+  const refusal = await orderEditRefusal(interaction, ticket);
+  if (refusal) {
+    await interaction.reply({ content: refusal, ephemeral: true });
+    return;
+  }
 
   const items = await listActive(interaction.guildId!);
   if (items.length === 0) {
@@ -714,7 +806,15 @@ async function handleOrderConfirm(interaction: Interaction): Promise<void> {
     return;
   }
 
-  await markConfirmed(order.id);
+  if (ticket.openerId !== interaction.user.id && !(await isStaffInteraction(interaction, ticket.categoryId))) {
+    await interaction.reply({ content: "Seul le client qui a ouvert le ticket (ou le staff) peut valider la commande.", ephemeral: true });
+    return;
+  }
+
+  if (!(await markConfirmed(order.id))) {
+    await interaction.reply({ content: "La commande est déjà validée.", ephemeral: true });
+    return;
+  }
   await upsertOrderMessage(interaction.client, ticket.id);
   await dispatchOrderUpdated(ticket.guildId, ticket, { ...order, confirmed: true });
 
@@ -1298,7 +1398,12 @@ async function handleServiceAddItemModal(interaction: Interaction): Promise<void
     return;
   }
 
-  await addItem(interaction.guildId, { name, price, description });
+  try {
+    await addItem(interaction.guildId, { name, price, description });
+  } catch (error) {
+    await interaction.reply({ content: error instanceof Error ? error.message : "Impossible de créer l'article.", ephemeral: true });
+    return;
+  }
   await refreshServicePanelMessage(interaction.client, interaction.guildId, interaction.channelId);
   await interaction.reply({
     content: `Article **${name}** créé. Utilise "Changer la photo d'un article" pour lui ajouter une image.`,
@@ -2249,6 +2354,9 @@ export async function onInteractionCreate(interaction: Interaction): Promise<voi
         return await handleRecruitmentFinishAttachments(interaction, interaction.customId.slice("recruitment:finish-attachments:".length));
       }
       if (interaction.customId === "order:add-more") return await handleOrderAddMore(interaction);
+      if (interaction.customId.startsWith("order:staff-add:")) {
+        return await handleOrderAddMore(interaction, interaction.customId.slice("order:staff-add:".length));
+      }
       if (interaction.customId.startsWith("order:confirm-item:")) {
         return await handleOrderConfirmItem(interaction, interaction.customId.slice("order:confirm-item:".length));
       }

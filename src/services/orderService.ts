@@ -22,6 +22,22 @@ export async function getOrCreateOrder(ticketId: string) {
   return prisma.serviceOrder.create({ data: { ticketId, guildId: ticket.guildId } });
 }
 
+/** Quantite maximale par ligne (evite un depassement d'entier en base et un total absurde). */
+export const MAX_QUANTITY = 10000;
+
+/**
+ * Lit la quantite saisie : espaces retires, chiffres uniquement, entre 1 et `MAX_QUANTITY`.
+ * Vide (champ facultatif laisse vide) = 1 ; toute autre saisie invalide (« 2,5 », « trois »,
+ * « 1.000 ») renvoie `null` plutot que d'etre convertie en silence.
+ */
+export function parseQuantity(raw: string): number | null {
+  const cleaned = raw.replace(/\s/g, "");
+  if (cleaned === "") return 1;
+  if (!/^\d+$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return n >= 1 && n <= MAX_QUANTITY ? n : null;
+}
+
 /**
  * Ajoute une ligne de commande a partir des reponses du client au modal dynamique genere
  * pour un article de catalogue. Separe la reponse du champ QUANTITY (si present) des autres :
@@ -40,9 +56,8 @@ export async function addItemFromAnswers(
   answers: { field: CatalogItemField; value: string }[]
 ) {
   const quantityAnswer = answers.find((a) => a.field.style === "QUANTITY");
-  // parseInt peut renvoyer NaN sur une saisie non numerique ; on retombe alors sur 1 plutot
-  // que de propager NaN dans le calcul du total.
-  const quantity = quantityAnswer ? Math.max(1, parseInt(quantityAnswer.value, 10) || 1) : 1;
+  const quantity = quantityAnswer ? parseQuantity(quantityAnswer.value) : 1;
+  if (quantity === null) throw new Error("Quantité invalide.");
   const otherAnswers = answers.filter((a) => a.field.style !== "QUANTITY");
 
   return prisma.orderItem.create({
@@ -95,10 +110,13 @@ export async function saveConfirmationMessageId(orderId: string, messageId: stri
 /**
  * Marque la commande comme validee par le client (clic sur "Valider la commande") — bascule
  * le message de commande de son style "composition" vers son style "suivi/facturation" pour
- * tout ajout ulterieur d'article (voir `orderLogService.upsertOrderMessage`).
+ * tout ajout ulterieur d'article (voir `orderLogService.upsertOrderMessage`). Renvoie `false`
+ * si la commande etait deja validee.
  */
-export async function markConfirmed(orderId: string) {
-  return prisma.serviceOrder.update({ where: { id: orderId }, data: { confirmed: true } });
+export async function markConfirmed(orderId: string): Promise<boolean> {
+  // Garde atomique : seul le premier clic bascule la commande, un second renvoie false.
+  const { count } = await prisma.serviceOrder.updateMany({ where: { id: orderId, confirmed: false }, data: { confirmed: true } });
+  return count === 1;
 }
 
 /** Change le statut logistique de la commande (PENDING / PREPARING / DELIVERED / CANCELLED). */

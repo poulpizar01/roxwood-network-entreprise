@@ -15,8 +15,18 @@ import { deleteStoredImage, storeImage } from "../utils/imageAttachment.js";
  */
 const MAX_FIELDS_PER_ITEM = 5;
 
-/** Cree un nouvel article de catalogue (actif par defaut). La photo se definit ensuite separement (voir `setItemImage`). */
+/** Un menu deroulant Discord n'affiche que 25 options : au-dela, un article serait invisible pour le client. */
+export const MAX_ACTIVE_ITEMS = 25;
+
+/**
+ * Cree un nouvel article de catalogue (actif par defaut). La photo se definit ensuite separement (voir `setItemImage`).
+ *
+ * @throws si le catalogue a deja `MAX_ACTIVE_ITEMS` articles actifs.
+ */
 export async function addItem(guildId: string, data: { name: string; price: number; description?: string }) {
+  if ((await prisma.catalogItem.count({ where: { guildId, active: true } })) >= MAX_ACTIVE_ITEMS) {
+    throw new Error(`Le catalogue est limité à ${MAX_ACTIVE_ITEMS} articles (limite des menus Discord) : retire un article avant d'en ajouter un.`);
+  }
   return prisma.catalogItem.create({
     data: {
       guildId,
