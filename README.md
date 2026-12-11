@@ -159,8 +159,7 @@ C'est du **push sortant uniquement** : le bot envoie un `POST` vers l'URL config
 
 **Cette route n'est qu'un tuyau d'ingestion, jamais une route de lecture** : appeler cette URL directement (avec ou sans la bonne signature) ne renvoie jamais les données déjà stockées, elle ne fait qu'accepter (ou rejeter) ce qu'on lui envoie. Consulter les données doit se faire ailleurs, sur des pages du site protégées par une authentification à part (ex: OAuth2 Discord pour vérifier qui est connecté et quels rôles il a) — sans lien technique avec cette URL.
 
-**Vérification côté récepteur (obligatoire, pas automatique)** : chaque requête porte un header `X-Signature-256` = HMAC-SHA256 du corps brut, signé avec le secret propre à l'abonnement (généré et affiché **une seule fois** lors du clic sur "Ajouter un webhook" dans le panneau "Monitoring" — à copier immédiatement dans la config du site). Le bot ne peut pas forcer cette vérification, elle doit être implémentée côté site :
-0. La signature est l'empreinte en hexadécimal minuscule, **sans préfixe** (pas de `sha256=`).
+**Vérification côté récepteur (obligatoire, pas automatique)** : chaque requête porte un header `X-Signature-256` = HMAC-SHA256 du corps brut, signé avec le secret propre à l'abonnement (généré et affiché **une seule fois** lors du clic sur "Ajouter un webhook" dans le panneau "Monitoring" — à copier immédiatement dans la config du site). Le bot ne peut pas forcer cette vérification, elle doit être implémentée côté site. La signature est l'empreinte en hexadécimal minuscule, **sans préfixe** (pas de `sha256=`) :
 1. Récupérer le corps brut de la requête (avant tout parsing JSON — un corps re-sérialisé peut ne plus correspondre octet pour octet).
 2. Recalculer HMAC-SHA256(secret, corps brut).
 3. Comparer au header `X-Signature-256` en temps constant (`crypto.timingSafeEqual` en Node, ou équivalent).
