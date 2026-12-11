@@ -132,7 +132,51 @@ export function staleRetriesWhere(subscriptionId: string, eventType: string, obj
  * acquittee : mise en file de relance, ou meme l'ecriture en file a echoue. Le curseur de rattrapage des salons de monitoring (monitoringCursorService.ts)
  * n'avance que sur `true`. Ne leve jamais d'exception.
  */
-async function post(sub: { id: string; url: string; secret: string }, body: string, eventType: string, objectId: string | null = null): Promise<boolean> {
+function post(sub: { id: string; url: string; secret: string }, body: string, eventType: string, objectId: string | null = null): Promise<boolean> {
+  return suivre(postSuivi(sub, body, eventType, objectId));
+}
+
+/**
+ * Generations d'envoi par (abonnement, eventType, objectId), en memoire : un envoi encore en vol ne doit pas
+ * creer une relance apres qu'un envoi plus recent du meme objet a purge les siennes, et une relance ne repart
+ * pas si un envoi plus recent a commence depuis sa creation. Sans objet (null), pas de suivi.
+ */
+export class GenerationsEnvoi {
+  private derniere = new Map<string, { generation: number; debut: number }>();
+  private compteur = 0;
+
+  /** Declare un nouvel envoi de cette cle et renvoie sa generation. */
+  demarrer(cle: string, maintenant = Date.now()): number {
+    const generation = ++this.compteur;
+    this.derniere.set(cle, { generation, debut: maintenant });
+    return generation;
+  }
+
+  /** Aucun envoi plus recent de cette cle n'a commence depuis `generation`. */
+  estDerniere(cle: string, generation: number): boolean {
+    return this.derniere.get(cle)?.generation === generation;
+  }
+
+  /** Un envoi de cette cle a commence apres `depuis` (ms) : une relance creee a cet instant est obsolete. */
+  commenceApres(cle: string, depuis: number): boolean {
+    return (this.derniere.get(cle)?.debut ?? 0) > depuis;
+  }
+}
+
+const generations = new GenerationsEnvoi();
+const cleEnvoi = (subscriptionId: string, eventType: string, objectId: string) => `${subscriptionId}|${eventType}|${objectId}`;
+
+/** Envois et passes de relance en cours : l'arret du bot les attend (voir `arreterWebhooks`). */
+const enVol = new Set<Promise<unknown>>();
+function suivre<T>(promesse: Promise<T>): Promise<T> {
+  enVol.add(promesse);
+  const retirer = () => void enVol.delete(promesse);
+  promesse.then(retirer, retirer);
+  return promesse;
+}
+
+async function postSuivi(sub: { id: string; url: string; secret: string }, body: string, eventType: string, objectId: string | null): Promise<boolean> {
+  const generation = objectId === null ? 0 : generations.demarrer(cleEnvoi(sub.id, eventType, objectId));
   // Un nouvel etat complet de l'objet rend ses relances en attente obsoletes (sinon l'ancienne ecraserait la nouvelle).
   const stale = staleRetriesWhere(sub.id, eventType, objectId);
   if (stale) {
@@ -147,6 +191,9 @@ async function post(sub: { id: string; url: string; secret: string }, body: stri
     }
     return true;
   }
+
+  // Un envoi plus recent du meme objet a commence pendant celui-ci : sa version fait foi, pas de relance de l'ancienne.
+  if (objectId !== null && !generations.estDerniere(cleEnvoi(sub.id, eventType, objectId), generation)) return false;
 
   try {
     await prisma.webhookDeliveryAttempt.create({
@@ -197,6 +244,12 @@ export async function retryFailedDeliveries(): Promise<void> {
     });
     if (reserved.count === 0) continue;
 
+    const superseded = () => delivery.objectId !== null && generations.commenceApres(cleEnvoi(delivery.subscriptionId, delivery.eventType, delivery.objectId), delivery.createdAt.getTime());
+    if (superseded()) {
+      await prisma.webhookDeliveryAttempt.deleteMany({ where: { id: delivery.id } });
+      continue;
+    }
+
     const result = await attemptDelivery(delivery.subscription, delivery.body, delivery.eventType);
     if (!result.ok && result.retryable && result.status === undefined) unreachable.add(delivery.subscriptionId);
     if (result.ok) {
@@ -206,6 +259,11 @@ export async function retryFailedDeliveries(): Promise<void> {
     }
 
     const attempts = delivery.attempts + 1;
+    if (superseded()) {
+      await prisma.webhookDeliveryAttempt.delete({ where: { id: delivery.id } });
+      logger.info(`Webhook ${delivery.subscriptionId} (${delivery.eventType}) : relance supprimee, un etat plus recent a deja ete envoye`);
+      continue;
+    }
     if (!result.retryable || attempts >= MAX_DELIVERY_ATTEMPTS) {
       await prisma.webhookDeliveryAttempt.delete({ where: { id: delivery.id } });
       logger.error(`Webhook ${delivery.subscriptionId} (${delivery.eventType}) abandonne definitivement apres ${attempts} tentative(s) — evenement perdu`);
@@ -225,15 +283,32 @@ export function startWebhookRetryPolling(): void {
   // attente, recepteur lent), la suivante ne doit pas demarrer par-dessus au risque de
   // retenter la meme livraison deux fois en parallele.
   let isRunning = false;
-  setInterval(() => {
+  retryTimer = setInterval(() => {
     if (isRunning) return;
     isRunning = true;
-    retryFailedDeliveries()
-      .catch((error) => logger.error("Erreur inattendue lors du sondage des webhooks a reessayer", error))
-      .finally(() => {
-        isRunning = false;
-      });
+    suivre(
+      retryFailedDeliveries()
+        .catch((error) => logger.error("Erreur inattendue lors du sondage des webhooks a reessayer", error))
+        .finally(() => {
+          isRunning = false;
+        })
+    );
   }, RETRY_POLL_INTERVAL_MS);
+}
+
+let retryTimer: NodeJS.Timeout | undefined;
+
+/** Arret propre : stoppe le sondage des relances, puis attend les envois en cours (au plus `delaiMs`). */
+export async function arreterWebhooks(delaiMs: number): Promise<void> {
+  if (retryTimer) clearInterval(retryTimer);
+  retryTimer = undefined;
+  let minuteur: NodeJS.Timeout | undefined;
+  const delai = new Promise<void>((resolve) => {
+    minuteur = setTimeout(resolve, delaiMs);
+  });
+  await Promise.race([Promise.allSettled([...enVol]), delai]);
+  clearTimeout(minuteur);
+  if (enVol.size > 0) logger.warn(`${enVol.size} envoi(s) webhook encore en cours a l'arret`);
 }
 
 /**

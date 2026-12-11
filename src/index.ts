@@ -12,6 +12,7 @@ import { onMessageReactionAdd } from "./events/messageReactionAdd.js";
 import { onInteractionCreate } from "./events/interactionCreate.js";
 import { logger } from "./utils/logger.js";
 import { prisma } from "./db/prisma.js";
+import { arreterWebhooks } from "./services/webhookDispatcher.js";
 
 // Point d'entree du bot : branche chaque evenement Discord ecoute sur son handler dedie
 // (un fichier par evenement dans src/events/), puis se connecte a la gateway Discord.
@@ -45,6 +46,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     logger.info(`${signal} recu, arret du bot`);
     setTimeout(() => process.exit(1), 20_000).unref();
     void (async () => {
+      await arreterWebhooks(10_000).catch((e) => logger.error("Echec de l'arret des webhooks", e));
       await Promise.resolve(client.destroy()).catch((e) => logger.error("Echec client.destroy", e));
       await prisma.$disconnect().catch((e) => logger.error("Echec prisma.$disconnect", e));
       process.exit(0);

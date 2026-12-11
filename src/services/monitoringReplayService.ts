@@ -142,7 +142,10 @@ export function demarrerRattrapage(client: Client<true>): void {
   // des la coupure, le direct n'ecrit plus le curseur jusqu'a ce que le rattrapage ait relu le salon
   client.on(Events.ShardDisconnect, () => void attente.lever());
   client.on(Events.ShardReconnecting, () => void attente.lever());
-  client.on(Events.ShardReady, () => {
-    void rattraperTousLesSalons(client);
-  });
+  // une reprise (RESUME) n'emet pas ShardReady : sans cette passe, l'attente levee ci-dessus ne serait jamais rebaissee
+  for (const evenement of [Events.ShardReady, Events.ShardResume] as const) {
+    client.on(evenement, () => {
+      void rattraperTousLesSalons(client);
+    });
+  }
 }
