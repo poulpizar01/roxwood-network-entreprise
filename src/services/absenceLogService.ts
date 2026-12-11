@@ -37,7 +37,7 @@ export function buildAbsenceEmbed(request: AbsenceRequestData): EmbedBuilder {
       { name: "Statut", value: `**${STATUS_LABELS[request.status]}**`, inline: true },
       { name: "Du", value: formatFrenchDate(request.startDate), inline: true },
       { name: "Au", value: formatFrenchDate(request.endDate), inline: true },
-      { name: "Motif", value: request.reason }
+      { name: "Motif", value: request.reason.slice(0, 1024) }
     );
 
   if (request.resolverId) {
@@ -71,19 +71,24 @@ export async function postAbsenceRequest(
   const channelId = config?.absenceReviewChannelId;
   if (!channelId) return false;
 
-  const channel = await client.channels.fetch(channelId);
-  if (!channel?.isTextBased() || channel.isDMBased()) return false;
+  try {
+    const channel = await client.channels.fetch(channelId);
+    if (!channel?.isTextBased() || channel.isDMBased()) return false;
 
-  const mention = config?.absenceApproverRoleIds.map((roleId) => `<@&${roleId}>`).join(" ") ?? "";
-  const message = await channel.send({
-    content: mention || undefined,
-    embeds: [buildAbsenceEmbed(request)],
-    components: buildAbsenceActionRow(request.id),
-  });
+    const mention = config?.absenceApproverRoleIds.map((roleId) => `<@&${roleId}>`).join(" ") ?? "";
+    const message = await channel.send({
+      content: mention || undefined,
+      embeds: [buildAbsenceEmbed(request)],
+      components: buildAbsenceActionRow(request.id),
+    });
 
-  await saveAbsenceMessageRef(request.id, message.id);
-  await prisma.absenceRequest.update({ where: { id: request.id }, data: { channelId: channel.id } });
-  return true;
+    await saveAbsenceMessageRef(request.id, message.id);
+    await prisma.absenceRequest.update({ where: { id: request.id }, data: { channelId: channel.id } });
+    return true;
+  } catch (error) {
+    logger.error(`Echec d'envoi du message de suivi pour la demande d'absence ${request.id}`, error);
+    return false;
+  }
 }
 
 /**

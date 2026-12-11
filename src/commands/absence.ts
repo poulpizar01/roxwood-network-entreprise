@@ -1,5 +1,6 @@
 import { ActionRowBuilder, ModalBuilder, SlashCommandBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import type { Command } from "./types.js";
+import { getGuildConfig } from "../services/guildConfigService.js";
 
 /**
  * `/absence` : accessible a tout le monde (pas de `setDefaultMemberPermissions`), contrairement
@@ -15,6 +16,15 @@ export const absenceCommand: Command = {
   async execute(interaction) {
     if (!interaction.inGuild()) return;
 
+    const config = await getGuildConfig(interaction.guildId);
+    if (!config?.absenceReviewChannelId || !config.absenceApproverRoleIds.length) {
+      await interaction.reply({
+        content: "Les absences ne sont pas configurées sur ce serveur (salon de suivi et rôle approbateur requis) : veuillez en informer un administrateur.",
+        ephemeral: true,
+      });
+      return;
+    }
+
     const modal = new ModalBuilder().setCustomId("absence:submit-form").setTitle("Déclarer une absence");
     const startInput = new TextInputBuilder()
       .setCustomId("startDate")
@@ -26,7 +36,7 @@ export const absenceCommand: Command = {
       .setLabel("Date de fin (JJ/MM/AAAA)")
       .setStyle(TextInputStyle.Short)
       .setRequired(true);
-    const reasonInput = new TextInputBuilder().setCustomId("reason").setLabel("Motif").setStyle(TextInputStyle.Paragraph).setRequired(true);
+    const reasonInput = new TextInputBuilder().setCustomId("reason").setLabel("Motif").setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1000);
 
     modal.addComponents(
       new ActionRowBuilder<TextInputBuilder>().addComponents(startInput),

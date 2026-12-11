@@ -117,7 +117,7 @@ import {
   refreshTicketsPanelMessage,
   setPanelEnabled,
 } from "../services/panelService.js";
-import { createAbsenceRequest, formatFrenchDate, getAbsenceRequest, parseFrenchDate, resolveAbsenceRequest } from "../services/absenceService.js";
+import { createAbsenceRequest, formatFrenchDate, getAbsenceRequest, isOwnAbsenceRequest, parseFrenchDate, resolveAbsenceRequest, validateAbsenceRange } from "../services/absenceService.js";
 import { postAbsenceRequest, refreshAbsenceMessage } from "../services/absenceLogService.js";
 import { WEBHOOK_EVENT_LABELS, describeSubscription, type WebhookEventType } from "../services/webhookDispatcher.js";
 import { createSubscription, listCustomSubscriptions, listSubscriptions, removeSubscription } from "../services/webhookSubscriptionService.js";
@@ -1313,8 +1313,9 @@ async function handleAbsenceSubmitForm(interaction: Interaction): Promise<void> 
     await interaction.reply({ content: "Format de date invalide, attendu JJ/MM/AAAA.", ephemeral: true });
     return;
   }
-  if (endDate < startDate) {
-    await interaction.reply({ content: "La date de fin ne peut pas être avant la date de début.", ephemeral: true });
+  const rangeError = validateAbsenceRange(startDate, endDate);
+  if (rangeError) {
+    await interaction.reply({ content: rangeError, ephemeral: true });
     return;
   }
 
@@ -1324,7 +1325,7 @@ async function handleAbsenceSubmitForm(interaction: Interaction): Promise<void> 
   await interaction.reply({
     content: posted
       ? `Demande d'absence envoyée (${formatFrenchDate(startDate)} → ${formatFrenchDate(endDate)}), en attente de validation.`
-      : "Demande enregistrée, mais le salon de suivi n'est pas configuré ou plus accessible — préviens un administrateur.",
+      : "Votre demande est enregistrée, mais elle n'a pas pu être postée dans le salon de suivi (non configuré ou inaccessible). Inutile de la redéposer : veuillez prévenir un administrateur.",
     ephemeral: true,
   });
 }
@@ -1407,7 +1408,7 @@ async function handleAbsenceResolve(interaction: Interaction, requestId: string,
   const roleIds = Array.isArray(roles) ? roles : [...roles.cache.keys()];
   if (!isAbsenceApprover(config, roleIds)) {
     await interaction.reply({
-      content: "Tu n'as pas les droits suffisants : seul le rôle approbateur configuré peut traiter les demandes d'absence.",
+      content: "Vous n'avez pas les droits suffisants : seul le rôle approbateur configuré peut traiter les demandes d'absence (panneau Absences → Définir les rôles approbateurs).",
       ephemeral: true,
     });
     return;
@@ -1421,6 +1422,10 @@ async function handleAbsenceResolve(interaction: Interaction, requestId: string,
     await interaction.reply({ content: "Cette demande a déjà été traitée.", ephemeral: true });
     return;
   }
+  if (isOwnAbsenceRequest(request.requesterId, interaction.user.id)) {
+    await interaction.reply({ content: "Vous ne pouvez pas traiter votre propre demande d'absence : un autre approbateur doit s'en charger.", ephemeral: true });
+    return;
+  }
 
   const resolved = await resolveAbsenceRequest(requestId, interaction.user.id, status);
   if (!resolved) {
@@ -1428,6 +1433,14 @@ async function handleAbsenceResolve(interaction: Interaction, requestId: string,
     return;
   }
   await refreshAbsenceMessage(interaction.client, requestId);
+  try {
+    const requester = await interaction.client.users.fetch(resolved.requesterId);
+    await requester.send(
+      `Votre demande d'absence du ${formatFrenchDate(resolved.startDate)} au ${formatFrenchDate(resolved.endDate)} a été ${status === "ACCEPTED" ? "acceptée" : "refusée"}.`
+    );
+  } catch (error) {
+    logger.warn(`Message privé impossible pour la demande d'absence ${requestId}`, error);
+  }
   await interaction.reply({ content: status === "ACCEPTED" ? "Demande acceptée." : "Demande refusée.", ephemeral: true });
 }
 

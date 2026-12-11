@@ -32,6 +32,25 @@ export function parseFrenchDate(input: string): Date | null {
   return date;
 }
 
+/**
+ * Valide la plage saisie : debut >= aujourd'hui (date du jour a Paris), fin >= debut, duree <= 1 an.
+ * Retourne le message d'erreur a afficher, ou `null` si la plage est acceptable.
+ */
+export function validateAbsenceRange(startDate: Date, endDate: Date, now: Date = new Date()): string | null {
+  const todayParis = new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(now)}T00:00:00Z`);
+  if (startDate < todayParis) return "La date de début ne peut pas être dans le passé.";
+  if (endDate < startDate) return "La date de fin ne peut pas être avant la date de début.";
+  const maxEnd = new Date(startDate);
+  maxEnd.setUTCFullYear(maxEnd.getUTCFullYear() + 1);
+  if (endDate > maxEnd) return "La durée d'une absence ne peut pas dépasser un an.";
+  return null;
+}
+
+/** Un demandeur ne peut pas traiter sa propre demande, même s'il est approbateur. */
+export function isOwnAbsenceRequest(requesterId: string, userId: string): boolean {
+  return requesterId === userId;
+}
+
 /** Formate une date au format `JJ/MM/AAAA` pour l'affichage dans l'embed de suivi. */
 export function formatFrenchDate(date: Date): string {
   const day = String(date.getUTCDate()).padStart(2, "0");
