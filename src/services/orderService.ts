@@ -146,6 +146,11 @@ export function formatWeight(grams: number): string {
   return `${(grams / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 3 })} kg`;
 }
 
+/** Camions necessaires pour transporter le poids total (arrondi au camion superieur). */
+export function trucksNeeded(totalWeightGrams: number, capacityGrams: number): number {
+  return Math.ceil(totalWeightGrams / capacityGrams);
+}
+
 /** Definit les frais de livraison factures (montant absolu, ajoute au total). */
 export async function setDeliveryFee(orderId: string, deliveryFee: number) {
   return prisma.serviceOrder.update({ where: { id: orderId }, data: { deliveryFee } });

@@ -38,3 +38,27 @@ test("formatItemLines affiche les réponses du client, countUnweightedItems comp
   assert.match(text, /\n> Date : 12\/12$/);
   assert.equal(countUnweightedItems({ items: [{ weightGrams: null }, { weightGrams: 5 }] }), 1);
 });
+
+import { computeDiscountAmount, computeGrandTotal, computeTotal, computeTotalWeightGrams } from "../src/services/orderService.js";
+
+test("sous-total, réduction arrondie et total final", () => {
+  const order = { items: [{ unitPrice: 100, quantity: 3 }, { unitPrice: 33, quantity: 1 }], deliveryFee: 50, discountPercent: 10 };
+  assert.equal(computeTotal(order), 333);
+  assert.equal(computeDiscountAmount(order), 33); // 33,3 arrondi
+  assert.equal(computeGrandTotal(order), 333 + 50 - 33);
+  assert.equal(computeTotal({ items: [] }), 0);
+  assert.equal(computeGrandTotal({ items: [], deliveryFee: 0, discountPercent: 0 }), 0);
+});
+
+test("poids total : lignes sans poids ignorées, null si aucune n'en a", () => {
+  assert.equal(computeTotalWeightGrams({ items: [{ weightGrams: 500, quantity: 3 }, { weightGrams: null, quantity: 9 }] }), 1500);
+  assert.equal(computeTotalWeightGrams({ items: [{ weightGrams: null, quantity: 2 }] }), null);
+  assert.equal(computeTotalWeightGrams({ items: [] }), null);
+});
+
+test("trucksNeeded arrondit au camion supérieur", async () => {
+  const { trucksNeeded } = await import("../src/services/orderService.js");
+  assert.equal(trucksNeeded(1000, 1000), 1);
+  assert.equal(trucksNeeded(1001, 1000), 2);
+  assert.equal(trucksNeeded(1, 50000), 1);
+});

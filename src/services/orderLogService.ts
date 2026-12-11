@@ -6,6 +6,7 @@ import {
   formatItemLines,
   formatMoney,
   formatWeight,
+  trucksNeeded,
   computeGrandTotal,
   computeTotal,
   computeTotalWeightGrams,
@@ -242,7 +243,7 @@ async function buildInvoiceEmbed(
     const partial = unweighted > 0 ? ` (partiel : ${unweighted} article(s) sans poids)` : "";
     embed.addFields({ name: "Poids total", value: `${formatWeight(totalWeightGrams)}${partial}`, inline: true });
     if (config?.truckCapacityGrams) {
-      embed.addFields({ name: "Camions requis", value: String(Math.ceil(totalWeightGrams / config.truckCapacityGrams)), inline: true });
+      embed.addFields({ name: "Camions requis", value: String(trucksNeeded(totalWeightGrams, config.truckCapacityGrams)), inline: true });
     }
   }
 

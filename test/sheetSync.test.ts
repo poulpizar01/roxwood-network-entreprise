@@ -19,3 +19,12 @@ test("hotes autorises", () => {
   assert.ok(!isGoogleSheetHost(new URL("https://googleusercontent.com.evil.test/x")));
   assert.ok(!isGoogleSheetHost(new URL("http://docs.google.com/x")));
 });
+
+test("parseCsv gère guillemets, virgules et retours à la ligne dans une cellule", async () => {
+  const { parseCsv } = await import("../src/services/sheetSyncService.js");
+  assert.deepEqual(parseCsv('a,b\n"x, y","il a dit ""oui"""\n"multi\nligne",z\n'), [
+    ["a", "b"],
+    ["x, y", 'il a dit "oui"'],
+    ["multi\nligne", "z"],
+  ]);
+});

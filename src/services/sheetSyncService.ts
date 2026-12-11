@@ -43,7 +43,7 @@ export function isGoogleSheetHost(url: URL): boolean {
  * ligne dans un champ quote) — suffisant pour l'export Google Sheets, pas de dependance externe
  * pour ca seul. Ignore les lignes entierement vides en fin de fichier (export Google frequent).
  */
-function parseCsv(text: string): string[][] {
+export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";

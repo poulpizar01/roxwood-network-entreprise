@@ -22,3 +22,14 @@ test("isOwnAbsenceRequest", () => {
   assert.equal(isOwnAbsenceRequest("1", "1"), true);
   assert.equal(isOwnAbsenceRequest("1", "2"), false);
 });
+
+import { formatFrenchDate } from "../src/services/absenceService.js";
+
+test("parseFrenchDate : dates valides, impossibles ou mal formées", () => {
+  assert.equal(formatFrenchDate(d("05/03/2026")), "05/03/2026");
+  assert.equal(parseFrenchDate("31/02/2026"), null);
+  assert.equal(parseFrenchDate("29/02/2025"), null);
+  assert.ok(parseFrenchDate("29/02/2028"));
+  assert.equal(parseFrenchDate("2026-03-05"), null);
+  assert.equal(parseFrenchDate(""), null);
+});

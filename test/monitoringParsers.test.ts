@@ -29,3 +29,24 @@ test("vente : formats actuels et nouveaux", () => {
   assert.equal(r?.totalPrice, 1450);
   assert.equal(r?.companyShare, 1200);
 });
+
+import { parseRecruitment, parseSafe, parseShift } from "../src/services/monitoringParsers.js";
+
+test("service : prise et fin, reste refusé", () => {
+  assert.deepEqual(parseShift("prise de service (Oil RoxWood)"), { direction: "in" });
+  assert.deepEqual(parseShift("Fin de service (Oil RoxWood)"), { direction: "out" });
+  assert.equal(parseShift("autre chose"), null);
+});
+
+test("recrutement : embauche, renvoi, changement de grade", () => {
+  assert.deepEqual(parseRecruitment("Recrutement de X dans l'entreprise Y"), { action: "hired" });
+  assert.deepEqual(parseRecruitment("X a été renvoyé de l'entreprise Y"), { action: "fired" });
+  assert.deepEqual(parseRecruitment("Modification du grade de X: Chef"), { action: "grade_change", grade: "Chef" });
+  assert.equal(parseRecruitment("rien"), null);
+});
+
+test("coffre : dépôt et retrait, reste refusé", () => {
+  assert.deepEqual(parseSafe("a retiré 5x Pétrole du coffre de l'entreprise"), { direction: "out", quantity: 5, itemLabel: "Pétrole" });
+  assert.deepEqual(parseSafe("dépôt de 2x Bois dans le coffre de l'entreprise"), { direction: "in", quantity: 2, itemLabel: "Bois" });
+  assert.equal(parseSafe("a retiré x du coffre"), null);
+});
