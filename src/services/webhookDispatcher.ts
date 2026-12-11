@@ -44,7 +44,9 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEventType, string> = {
  * voir le schema), sinon le type d'evenement seul suffit deja a l'identifier.
  */
 export function describeSubscription(sub: { eventType: string; label: string | null }): string {
-  return sub.label ? `${sub.label} (${sub.eventType})` : sub.eventType;
+  const known = WEBHOOK_EVENT_LABELS[sub.eventType as WebhookEventType];
+  if (sub.label) return sub.eventType === "custom" ? sub.label : `${sub.label} (${known ?? sub.eventType})`;
+  return known ?? sub.eventType;
 }
 
 /**

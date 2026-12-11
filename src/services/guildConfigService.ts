@@ -284,17 +284,17 @@ export function isAbsenceApprover(config: GuildConfigWithCategories | null, memb
 }
 
 /**
- * Definit le jobId (cote script FiveM) sur lequel porte le monitoring de cette guilde — les
+ * Definit le jobId (cote script FiveM, ou null pour le retirer) sur lequel porte le monitoring de cette guilde — les
  * logs d'autres entreprises passant par les memes salons webhook sont ignores.
  */
-export async function setMonitoringJobId(guildId: string, jobId: string): Promise<GuildConfigWithCategories> {
+export async function setMonitoringJobId(guildId: string, jobId: string | null): Promise<GuildConfigWithCategories> {
   await ensureGuildConfig(guildId);
   await prisma.guildConfig.update({ where: { guildId }, data: { monitoringJobId: jobId } });
   return refresh(guildId);
 }
 
 /** Definit le role Discord ajoute a la prise de service, retire a la fin de service. */
-export async function setOnDutyRole(guildId: string, roleId: string): Promise<GuildConfigWithCategories> {
+export async function setOnDutyRole(guildId: string, roleId: string | null): Promise<GuildConfigWithCategories> {
   await ensureGuildConfig(guildId);
   await prisma.guildConfig.update({ where: { guildId }, data: { onDutyRoleId: roleId } });
   return refresh(guildId);

@@ -427,6 +427,21 @@ export const MONITORING_TYPE_LABELS: Record<MonitoringLogType, string> = {
   SALE: "Vente run",
 };
 
+/** Joint des lignes sans depasser `max` caracteres (limite Discord d'un champ d'embed : 1024) ; le reste devient « … et N autre(s) ». */
+export function joinLinesWithin(lines: string[], max = 1024): string {
+  const kept: string[] = [];
+  let length = 0;
+  for (const line of lines) {
+    const rest = lines.length - kept.length - 1;
+    const reserve = rest > 0 ? `\n… et ${rest} autre(s)`.length : 0;
+    if (length + line.length + (kept.length ? 1 : 0) + reserve > max) break;
+    length += line.length + (kept.length ? 1 : 0);
+    kept.push(line);
+  }
+  const hidden = lines.length - kept.length;
+  return hidden > 0 ? [...kept, `… et ${hidden} autre(s)`].join("\n") : kept.join("\n");
+}
+
 /**
  * Embed du message dedie "Monitoring" : jobId surveille, role "en service", salon configure
  * pour chaque type de log, et abonnements webhook sortants actifs — TOUS les types
@@ -447,14 +462,14 @@ export async function buildMonitoringPanelEmbed(guildId: string): Promise<EmbedB
     .join("\n");
 
   const webhooksText = subscriptions.length
-    ? subscriptions.map((s) => `\`${describeSubscription(s)}\` → ${s.url.slice(0, 60)} (${s.enabled ? "actif" : "inactif"})`).join("\n")
+    ? joinLinesWithin(subscriptions.map((s) => `\`${describeSubscription(s)}\` → ${s.url.slice(0, 60)} (${s.enabled ? "actif" : "inactif"})`))
     : "Aucun webhook configuré.";
 
   const embed = new EmbedBuilder()
     .setTitle("Monitoring")
     .setColor(0x5865f2)
     .addFields(
-      { name: "Entreprise (jobId)", value: config?.monitoringJobId ?? "Non configuré", inline: true },
+      { name: "Entreprise (jobId)", value: config?.monitoringJobId?.trim() || "Non configuré", inline: true },
       { name: "Rôle \"en service\"", value: config?.onDutyRoleId ? `<@&${config.onDutyRoleId}>` : "Non configuré", inline: true },
       { name: "Salons surveillés", value: channelsText },
       { name: "Webhooks sortants", value: webhooksText }
@@ -463,7 +478,7 @@ export async function buildMonitoringPanelEmbed(guildId: string): Promise<EmbedB
   if (sheetSyncs.length > 0) {
     embed.addFields({
       name: "Google Sheets synchronisés",
-      value: sheetSyncs.map((s) => `${describeSubscription(s.subscription)} — ${s.lastRowCount} ligne(s) envoyée(s)`).join("\n"),
+      value: joinLinesWithin(sheetSyncs.map((s) => `${describeSubscription(s.subscription)} — ${s.lastRowCount} ligne(s) envoyée(s)`)),
     });
   }
 
@@ -475,13 +490,21 @@ export async function buildMonitoringPanelEmbed(guildId: string): Promise<EmbedB
  * un bouton par type de log (libelle dynamique Definir/Retirer selon l'etat courant — meme
  * convention que les categories Service/Recrutement), et gestion des webhooks sortants.
  */
-export function buildMonitoringPanelRows(config: { monitoringChannels: { type: MonitoringLogType }[] } | null): ActionRowBuilder<ButtonBuilder>[] {
+export function buildMonitoringPanelRows(
+  config: { monitoringChannels: { type: MonitoringLogType }[]; monitoringJobId?: string | null; onDutyRoleId?: string | null } | null
+): ActionRowBuilder<ButtonBuilder>[] {
   const configuredTypes = new Set(config?.monitoringChannels.map((c) => c.type) ?? []);
   const types = Object.keys(MONITORING_TYPE_LABELS) as MonitoringLogType[];
 
   const row1 = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId("panel:monitoring:set-job-id").setLabel("Définir l'entreprise (jobId)").setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId("panel:monitoring:set-on-duty-role").setLabel("Définir le rôle \"en service\"").setStyle(ButtonStyle.Secondary)
+    new ButtonBuilder()
+      .setCustomId(config?.monitoringJobId ? "panel:monitoring:clear-job-id" : "panel:monitoring:set-job-id")
+      .setLabel(config?.monitoringJobId ? "Retirer l'entreprise (jobId)" : "Définir l'entreprise (jobId)")
+      .setStyle(config?.monitoringJobId ? ButtonStyle.Danger : ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(config?.onDutyRoleId ? "panel:monitoring:clear-on-duty-role" : "panel:monitoring:set-on-duty-role")
+      .setLabel(config?.onDutyRoleId ? "Retirer le rôle \"en service\"" : "Définir le rôle \"en service\"")
+      .setStyle(config?.onDutyRoleId ? ButtonStyle.Danger : ButtonStyle.Success)
   );
 
   const channelButtons = types.map((type) => {

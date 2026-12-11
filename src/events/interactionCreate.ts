@@ -12,6 +12,7 @@ import {
   TextInputBuilder,
   TextInputStyle,
   type ButtonInteraction,
+  type MessageComponentInteraction,
   type ModalSubmitInteraction,
   type Interaction,
   type Message,
@@ -126,7 +127,7 @@ import {
 import { createAbsenceRequest, formatFrenchDate, getAbsenceRequest, isOwnAbsenceRequest, parseFrenchDate, resolveAbsenceRequest, validateAbsenceRange } from "../services/absenceService.js";
 import { postAbsenceRequest, refreshAbsenceMessage } from "../services/absenceLogService.js";
 import { WEBHOOK_EVENT_LABELS, describeSubscription, type WebhookEventType } from "../services/webhookDispatcher.js";
-import { createSubscription, listCustomSubscriptions, listSubscriptions, removeSubscription } from "../services/webhookSubscriptionService.js";
+import { checkWebhookUrl, createSubscription, listCustomSubscriptions, listSubscriptions, removeSubscription } from "../services/webhookSubscriptionService.js";
 import { createSheetSync, listSheetSyncs, removeSheetSync } from "../services/sheetSyncService.js";
 import type { MonitoringLogType } from "@prisma/client";
 import { logger } from "../utils/logger.js";
@@ -195,9 +196,12 @@ const NOT_STAFF_MESSAGE =
  * securite supplementaire : une mauvaise configuration des permissions du salon panneau ne
  * suffit alors plus a elle seule a exposer ces reglages a n'importe qui.
  */
-function isGuildManager(interaction: ButtonInteraction): boolean {
+function isGuildManager(interaction: MessageComponentInteraction | ModalSubmitInteraction): boolean {
   return interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ?? false;
 }
+
+/** Libellé affiché des styles de champ (les valeurs SHORT/PARAGRAPH/QUANTITY restent celles de la base). */
+const FIELD_STYLE_LABELS: Record<string, string> = { SHORT: "texte court", PARAGRAPH: "texte long", QUANTITY: "quantité" };
 
 const NOT_GUILD_MANAGER_MESSAGE = "Tu n'as pas les droits suffisants pour cette action : elle est réservée aux membres avec la permission \"Gérer le serveur\".";
 
@@ -1972,7 +1976,7 @@ async function handleServiceRemoveFieldItem(interaction: Interaction): Promise<v
   const select = new StringSelectMenuBuilder()
     .setCustomId("panel:service:remove-field-select")
     .setPlaceholder("Choisir un champ à retirer")
-    .addOptions(item.fields.map((f) => ({ label: `${f.label} (${f.style})`.slice(0, 100), value: f.id })));
+    .addOptions(item.fields.map((f) => ({ label: `${f.label} (${FIELD_STYLE_LABELS[f.style] ?? f.style})`.slice(0, 100), value: f.id })));
   const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
   await interaction.update({ content: "Quel champ retirer ?", components: [row] });
 }
@@ -2236,6 +2240,7 @@ async function handlePanelMonitoringSetJobId(interaction: Interaction): Promise<
     .setCustomId("jobId")
     .setLabel("jobId (identifiant côté script FiveM)")
     .setStyle(TextInputStyle.Short)
+    .setMaxLength(100)
     .setRequired(true);
   modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(jobIdInput));
   await interaction.showModal(modal);
@@ -2244,10 +2249,44 @@ async function handlePanelMonitoringSetJobId(interaction: Interaction): Promise<
 async function handleMonitoringSetJobIdModal(interaction: Interaction): Promise<void> {
   if (!interaction.isModalSubmit() || !interaction.guildId || !interaction.channelId) return;
 
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
   const jobId = interaction.fields.getTextInputValue("jobId").trim();
+  if (!jobId) {
+    await interaction.reply({ content: "Le jobId ne peut pas être vide : saisissez l'identifiant de l'entreprise.", ephemeral: true });
+    return;
+  }
   await setMonitoringJobId(interaction.guildId, jobId);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
   await interaction.reply({ content: `Entreprise définie sur jobId \`${jobId}\`.`, ephemeral: true });
+}
+
+/** Clic sur "Retirer l'entreprise (jobId)" : retire directement. */
+async function handlePanelMonitoringClearJobId(interaction: Interaction): Promise<void> {
+  if (!interaction.isButton() || !interaction.guildId || !interaction.channelId) return;
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
+
+  await setMonitoringJobId(interaction.guildId, null);
+  await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
+  await interaction.reply({ content: "Entreprise (jobId) retirée : le monitoring est désactivé.", ephemeral: true });
+}
+
+/** Clic sur "Retirer le rôle en service" : retire directement. */
+async function handlePanelMonitoringClearOnDutyRole(interaction: Interaction): Promise<void> {
+  if (!interaction.isButton() || !interaction.guildId || !interaction.channelId) return;
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
+
+  await setOnDutyRole(interaction.guildId, null);
+  await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
+  await interaction.reply({ content: "Rôle \"en service\" retiré.", ephemeral: true });
 }
 
 /** Clic sur "Définir le rôle en service" : menu natif Discord (RoleSelectMenu). */
@@ -2266,6 +2305,10 @@ async function handlePanelMonitoringSetOnDutyRole(interaction: Interaction): Pro
 async function handleMonitoringSetOnDutyRoleSelect(interaction: Interaction): Promise<void> {
   if (!interaction.isRoleSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
   const roleId = interaction.values[0];
   const verdict = await vetAssignableRole(interaction, roleId);
   if (!verdict.ok) {
@@ -2285,6 +2328,10 @@ async function handlePanelMonitoringSetChannel(interaction: Interaction, type: M
     return;
   }
 
+  if (!(type in MONITORING_TYPE_LABELS)) {
+    await interaction.reply({ content: "Type de salon inconnu.", ephemeral: true });
+    return;
+  }
   const select = new ChannelSelectMenuBuilder()
     .setCustomId(`panel:monitoring:set-channel-select:${type}`)
     .setPlaceholder("Choisir un salon")
@@ -2296,6 +2343,14 @@ async function handlePanelMonitoringSetChannel(interaction: Interaction, type: M
 async function handleMonitoringSetChannelSelect(interaction: Interaction, type: MonitoringLogType): Promise<void> {
   if (!interaction.isChannelSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
+  if (!(type in MONITORING_TYPE_LABELS)) {
+    await interaction.reply({ content: "Type de salon inconnu.", ephemeral: true });
+    return;
+  }
   const channelId = interaction.values[0];
   await setMonitoringChannel(interaction.guildId, type, channelId);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
@@ -2310,6 +2365,10 @@ async function handlePanelMonitoringClearChannel(interaction: Interaction, type:
     return;
   }
 
+  if (!(type in MONITORING_TYPE_LABELS)) {
+    await interaction.reply({ content: "Type de salon inconnu.", ephemeral: true });
+    return;
+  }
   await clearMonitoringChannel(interaction.guildId, type);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
   await interaction.reply({ content: `Salon ${MONITORING_TYPE_LABELS[type]} retiré.`, ephemeral: true });
@@ -2344,6 +2403,10 @@ async function handlePanelMonitoringAddWebhook(interaction: Interaction): Promis
 async function handleMonitoringAddWebhookType(interaction: Interaction): Promise<void> {
   if (!interaction.isStringSelectMenu()) return;
 
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
   const eventType = interaction.values[0];
   const modal = new ModalBuilder().setCustomId(`panel:monitoring:add-webhook-modal:${eventType}`).setTitle("Ajouter un webhook");
 
@@ -2352,11 +2415,12 @@ async function handleMonitoringAddWebhookType(interaction: Interaction): Promise
       .setCustomId("label")
       .setLabel("Nom (pour le retrouver ensuite)")
       .setStyle(TextInputStyle.Short)
+      .setMaxLength(50)
       .setRequired(true);
     modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(labelInput));
   }
 
-  const urlInput = new TextInputBuilder().setCustomId("url").setLabel("URL de destination").setStyle(TextInputStyle.Short).setRequired(true);
+  const urlInput = new TextInputBuilder().setCustomId("url").setLabel("URL de destination").setStyle(TextInputStyle.Short).setMaxLength(500).setRequired(true);
   modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(urlInput));
   await interaction.showModal(modal);
 }
@@ -2368,10 +2432,23 @@ async function handleMonitoringAddWebhookType(interaction: Interaction): Promise
 async function handleMonitoringAddWebhookModal(interaction: Interaction, eventType: string): Promise<void> {
   if (!interaction.isModalSubmit() || !interaction.guildId || !interaction.channelId) return;
 
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
   const url = interaction.fields.getTextInputValue("url").trim();
   const label = eventType === "custom" ? interaction.fields.getTextInputValue("label").trim() : undefined;
+  if (!(eventType in WEBHOOK_EVENT_LABELS)) {
+    await interaction.reply({ content: "Type d'événement inconnu.", ephemeral: true });
+    return;
+  }
+  const urlError = checkWebhookUrl(url);
+  if (urlError) {
+    await interaction.reply({ content: urlError, ephemeral: true });
+    return;
+  }
   const { secret } = await createSubscription(interaction.guildId, eventType as WebhookEventType, url, label);
-  await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
+  // Le secret n'est affiché qu'ici : on répond avant de rafraîchir le panneau, dont l'échec ne doit pas le faire perdre.
   await interaction.reply({
     content:
       `Webhook \`${label ?? eventType}\` ajouté vers ${url}.\n` +
@@ -2379,6 +2456,9 @@ async function handleMonitoringAddWebhookModal(interaction: Interaction, eventTy
       "⚠️ Ce secret doit rester **côté serveur uniquement** (variable d'environnement du site, jamais dans du code envoyé au navigateur, jamais commité sur un dépôt public) — sinon n'importe quel visiteur du site pourrait le récupérer.",
     ephemeral: true,
   });
+  await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId).catch((error: unknown) =>
+    logger.error("Echec du rafraichissement du panneau Monitoring apres creation d'un webhook", error)
+  );
 }
 
 /** Clic sur "Retirer un webhook" : menu natif des abonnements existants. */
@@ -2406,6 +2486,10 @@ async function handlePanelMonitoringRemoveWebhook(interaction: Interaction): Pro
 async function handleMonitoringRemoveWebhookSelect(interaction: Interaction): Promise<void> {
   if (!interaction.isStringSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
   await removeSubscription(interaction.guildId, interaction.values[0]);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
   await interaction.update({ content: "Webhook retiré.", components: [] });
@@ -2452,6 +2536,10 @@ async function handlePanelMonitoringSyncSheet(interaction: Interaction): Promise
 async function handleMonitoringSyncSheetSelect(interaction: Interaction): Promise<void> {
   if (!interaction.isStringSelectMenu()) return;
 
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
   const subscriptionId = interaction.values[0];
   const modal = new ModalBuilder().setCustomId(`panel:monitoring:sync-sheet-modal:${subscriptionId}`).setTitle("Synchroniser un Google Sheet");
   const urlInput = new TextInputBuilder()
@@ -2467,25 +2555,34 @@ async function handleMonitoringSyncSheetSelect(interaction: Interaction): Promis
 /**
  * Soumission du lien : cree la synchronisation, ce qui envoie immediatement tout l'historique
  * deja present dans le Sheet (voir `createSheetSync`) — potentiellement plusieurs appels HTTP
- * sequentiels vers le recepteur externe, donc `deferReply` : ca peut largement depasser le
- * delai de 3s avant lequel Discord attend une premiere reponse a l'interaction. Erreur relayee
- * telle quelle si le Sheet n'est pas lisible.
+ * sequentiels vers le recepteur externe : on repond tout de suite puis on travaille en arriere-plan
+ * (le jeton de l'interaction n'est valide que 15 minutes). Erreur relayee par `followUp`.
  */
 async function handleMonitoringSyncSheetModal(interaction: Interaction, subscriptionId: string): Promise<void> {
   if (!interaction.isModalSubmit() || !interaction.guildId || !interaction.channelId) return;
 
-  const sheetUrl = interaction.fields.getTextInputValue("sheetUrl").trim();
-  await interaction.deferReply({ ephemeral: true });
-  try {
-    const sync = await createSheetSync(interaction.guildId, subscriptionId, sheetUrl);
-    await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
-    await interaction.editReply(
-      `Synchronisation activée — ${sync.lastRowCount} ligne(s) déjà présente(s) envoyée(s) immédiatement, puis seules les nouvelles lignes seront envoyées (sondage toutes les 5 minutes).`
-    );
-  } catch (error) {
-    logger.error(`Echec de creation de synchronisation Sheet pour la guilde ${interaction.guildId}`, error);
-    await interaction.editReply(error instanceof Error ? error.message : "Impossible de lire ce Google Sheet.");
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
   }
+  const sheetUrl = interaction.fields.getTextInputValue("sheetUrl").trim();
+  const { guildId, channelId } = interaction;
+  await interaction.reply({ content: "Synchronisation en cours de création, envoi de l'historique du Google Sheet en cours…", ephemeral: true });
+  // En arrière-plan : l'envoi initial peut dépasser les 15 minutes de validité de l'interaction ; les échecs du suivi sont ignorés une fois le jeton expiré.
+  void createSheetSync(guildId, subscriptionId, sheetUrl)
+    .then(async (sync) => {
+      await refreshMonitoringPanelMessage(interaction.client, guildId, channelId);
+      await interaction.followUp({
+        content: `Synchronisation activée — ${sync.lastRowCount} ligne(s) déjà présente(s) envoyée(s), puis seules les nouvelles lignes seront envoyées (sondage toutes les 5 minutes).`,
+        ephemeral: true,
+      });
+    })
+    .catch(async (error: unknown) => {
+      logger.error(`Echec de creation de synchronisation Sheet pour la guilde ${guildId}`, error);
+      await interaction
+        .followUp({ content: error instanceof Error ? error.message : "Impossible de lire ce Google Sheet.", ephemeral: true })
+        .catch(() => undefined);
+    });
 }
 
 /** Clic sur "Retirer une synchronisation" : menu natif des synchronisations existantes. */
@@ -2513,6 +2610,10 @@ async function handlePanelMonitoringRemoveSync(interaction: Interaction): Promis
 async function handleMonitoringRemoveSyncSelect(interaction: Interaction): Promise<void> {
   if (!interaction.isStringSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
+  if (!isGuildManager(interaction)) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
   await removeSheetSync(interaction.guildId, interaction.values[0]);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
   await interaction.update({ content: "Synchronisation retirée.", components: [] });
@@ -2632,6 +2733,8 @@ export async function onInteractionCreate(interaction: Interaction): Promise<voi
       if (interaction.customId === "panel:recruitment:remove-question") return await handlePanelRecruitmentRemoveQuestion(interaction);
       if (interaction.customId === "panel:monitoring:set-job-id") return await handlePanelMonitoringSetJobId(interaction);
       if (interaction.customId === "panel:monitoring:set-on-duty-role") return await handlePanelMonitoringSetOnDutyRole(interaction);
+      if (interaction.customId === "panel:monitoring:clear-job-id") return await handlePanelMonitoringClearJobId(interaction);
+      if (interaction.customId === "panel:monitoring:clear-on-duty-role") return await handlePanelMonitoringClearOnDutyRole(interaction);
       if (interaction.customId.startsWith("panel:monitoring:set-channel:")) {
         return await handlePanelMonitoringSetChannel(
           interaction,
