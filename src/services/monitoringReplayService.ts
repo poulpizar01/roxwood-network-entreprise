@@ -5,6 +5,7 @@ import { getGuildConfig } from "./guildConfigService.js";
 import { rattraper, type Issue } from "./monitoringCursorCore.js";
 import {
   TYPES_SUIVIS,
+  attente,
   filesSalons,
   lireCurseur,
   oublierSuivi,
@@ -30,8 +31,17 @@ const ECHECS_MAX = 3;
 const TAILLE_PAGE = 100;
 
 let enCours = false;
+let relancer = false;
 
-async function rattraperSalon(client: Client<true>, guildId: string, channelId: string): Promise<void> {
+async function rattraperSalon(client: Client<true>, guildId: string, channelId: string, generation: number): Promise<void> {
+  try {
+    await rattraperSalonSansAttente(client, guildId, channelId);
+  } finally {
+    attente.salonFait(channelId, generation); // le direct peut de nouveau ecrire le curseur de ce salon
+  }
+}
+
+async function rattraperSalonSansAttente(client: Client<true>, guildId: string, channelId: string): Promise<void> {
   const config = await getGuildConfig(guildId);
   if (!config?.monitoringJobId) {
     logger.info(`Rattrapage ignore pour le salon ${channelId} : aucun metier de monitoring configure sur la guilde ${guildId}`);
@@ -61,6 +71,8 @@ async function rattraperSalon(client: Client<true>, guildId: string, channelId: 
       return;
     }
 
+    // suivi neuf (position relue en base) : un echec ancien ne doit pas bloquer le curseur pour toute la vie du processus
+    oublierSuivi(channelId);
     const suivi = await suiviDuSalon(guildId, channelId);
     const bilan = await rattraper<Message<true>>({
       suivi,
@@ -93,22 +105,32 @@ async function rattraperSalon(client: Client<true>, guildId: string, channelId: 
 
 /** Rattrape tous les salons de ventes et de factures configures. Un seul rattrapage a la fois. */
 export async function rattraperTousLesSalons(client: Client<true>): Promise<void> {
-  if (enCours) return;
+  if (enCours) {
+    relancer = true; // reconnexion pendant un rattrapage : une nouvelle passe suivra
+    return;
+  }
   enCours = true;
   try {
-    const salons = await prisma.monitoringChannelConfig.findMany({ where: { type: { in: [...TYPES_SUIVIS] } } });
-    const orphelins = await purgerCurseursOrphelins(salons);
-    if (orphelins > 0) logger.info(`${orphelins} curseur(s) de salon(s) qui ne sont plus configures supprime(s)`);
-
-    for (const salon of salons) {
+    do {
+      relancer = false;
+      const generation = attente.lever();
       try {
-        await rattraperSalon(client, salon.guildId, salon.channelId);
+        const salons = await prisma.monitoringChannelConfig.findMany({ where: { type: { in: [...TYPES_SUIVIS] } } });
+        const orphelins = await purgerCurseursOrphelins(salons);
+        if (orphelins > 0) logger.info(`${orphelins} curseur(s) de salon(s) qui ne sont plus configures supprime(s)`);
+
+        for (const salon of salons) {
+          try {
+            await rattraperSalon(client, salon.guildId, salon.channelId, generation);
+          } catch (error) {
+            logger.error(`Echec du rattrapage du salon ${salon.channelId} (guilde ${salon.guildId})`, error);
+          }
+        }
       } catch (error) {
-        logger.error(`Echec du rattrapage du salon ${salon.channelId} (guilde ${salon.guildId})`, error);
+        logger.error("Echec du rattrapage des salons de monitoring", error);
       }
-    }
-  } catch (error) {
-    logger.error("Echec du rattrapage des salons de monitoring", error);
+      attente.passeFinie(generation);
+    } while (relancer);
   } finally {
     enCours = false;
   }
@@ -117,6 +139,9 @@ export async function rattraperTousLesSalons(client: Client<true>): Promise<void
 /** A appeler une fois, quand le bot est pret : rattrape maintenant, puis a chaque reconnexion complete. */
 export function demarrerRattrapage(client: Client<true>): void {
   void rattraperTousLesSalons(client);
+  // des la coupure, le direct n'ecrit plus le curseur jusqu'a ce que le rattrapage ait relu le salon
+  client.on(Events.ShardDisconnect, () => void attente.lever());
+  client.on(Events.ShardReconnecting, () => void attente.lever());
   client.on(Events.ShardReady, () => {
     void rattraperTousLesSalons(client);
   });

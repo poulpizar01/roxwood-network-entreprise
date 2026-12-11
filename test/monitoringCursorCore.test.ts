@@ -2,7 +2,7 @@
 // Coeur pur (src/services/monitoringCursorCore.ts) : ni base ni Discord. Lancer : npm test
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FileParCle, SuiviSalon, comparerIds, rattraper, type Issue } from "../src/services/monitoringCursorCore.js";
+import { AttenteRattrapage, FileParCle, SuiviSalon, comparerIds, rattraper, type Issue } from "../src/services/monitoringCursorCore.js";
 
 const JOUR = 24 * 3600 * 1000;
 const MAINTENANT = 1_800_000_000_000;
@@ -119,4 +119,33 @@ test("rattraper : un message deja couvert par le curseur (vu en direct pendant l
   suivi.enregistrer("102", "ok");   // le direct a traite 102 entre-temps
   await rattraper(options);
   assert.deepEqual(traites, ["103"]);
+});
+
+test("AttenteRattrapage : en attente au demarrage, levee par salon puis globalement, relevee par une coupure", () => {
+  const a = new AttenteRattrapage();
+  assert.equal(a.enAttente("s1"), true, "au demarrage, le direct n'ecrit pas le curseur");
+  const g = a.lever();
+  a.salonFait("s1", g);
+  assert.equal(a.enAttente("s1"), false);
+  assert.equal(a.enAttente("s2"), true);
+  a.passeFinie(g);
+  assert.equal(a.enAttente("s2"), false);
+  a.lever(); // coupure
+  assert.equal(a.enAttente("s1"), true);
+});
+
+test("AttenteRattrapage : une passe commencee avant une coupure ne leve pas l'attente de la suivante", () => {
+  const a = new AttenteRattrapage();
+  const ancienne = a.lever();
+  a.lever(); // seconde coupure pendant la passe
+  a.salonFait("s1", ancienne);
+  a.passeFinie(ancienne);
+  assert.equal(a.enAttente("s1"), true);
+});
+
+test("SuiviSalon neuf : un echec passe ne bloque pas le curseur du rattrapage suivant", () => {
+  const vieux = new SuiviSalon(10n);
+  vieux.enregistrer("11", "echec");
+  const neuf = new SuiviSalon(10n); // position relue en base
+  assert.equal(neuf.enregistrer("11", "ok"), 11n);
 });

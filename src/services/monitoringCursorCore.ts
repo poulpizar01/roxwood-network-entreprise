@@ -55,6 +55,37 @@ export class SuiviSalon {
 }
 
 /**
+ * « Rattrapage en attente » : tant qu'un salon n'a pas ete relu apres le demarrage ou une coupure, un message en
+ * direct est envoye mais n'ecrit pas le curseur (sinon il le poserait au-dela de messages encore a rattraper).
+ * `generation` evite qu'un rattrapage commence avant une nouvelle coupure ne leve l'attente de celle-ci.
+ */
+export class AttenteRattrapage {
+  private generation = 0;
+  private globale = true; // levee des la construction : au demarrage, rien n'est encore rattrape
+  private faits = new Set<string>();
+
+  /** Leve l'attente (demarrage, coupure, debut de passe) ; renvoie la generation a repasser a salonFait/passeFinie. */
+  lever(): number {
+    this.generation++;
+    this.globale = true;
+    this.faits.clear();
+    return this.generation;
+  }
+
+  salonFait(channelId: string, generation: number): void {
+    if (generation === this.generation) this.faits.add(channelId);
+  }
+
+  passeFinie(generation: number): void {
+    if (generation === this.generation) this.globale = false;
+  }
+
+  enAttente(channelId: string): boolean {
+    return this.globale && !this.faits.has(channelId);
+  }
+}
+
+/**
  * File d'attente par cle (le salon) : les taches d'une meme cle s'executent une a une, dans l'ordre d'arrivee.
  * Sans elle, deux messages traites en parallele peuvent finir dans le desordre et le curseur sauterait un message
  * encore en cours. Une tache qui echoue ne bloque pas la suivante.

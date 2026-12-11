@@ -1,7 +1,7 @@
 import type { MonitoringLogType } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { logger } from "../utils/logger.js";
-import { FileParCle, SuiviSalon, type Issue } from "./monitoringCursorCore.js";
+import { AttenteRattrapage, FileParCle, SuiviSalon, type Issue } from "./monitoringCursorCore.js";
 
 /**
  * Curseur de rattrapage des salons de monitoring dont les messages DOIVENT arriver au site : ventes et factures.
@@ -16,6 +16,9 @@ export const TYPES_SUIVIS: ReadonlySet<MonitoringLogType> = new Set<MonitoringLo
 
 /** Une file par salon : messages en direct et rattrapage y passent tous, donc dans l'ordre et un a la fois. */
 export const filesSalons = new FileParCle();
+
+/** Rattrapage en attente (leve au demarrage et a chaque coupure, voir monitoringReplayService.ts). */
+export const attente = new AttenteRattrapage();
 
 /** Etat en memoire par salon (un identifiant de salon est unique sur tout Discord). Lu et modifie dans la file du salon. */
 const suivis = new Map<string, SuiviSalon>();
@@ -68,6 +71,9 @@ export function suivreMessage(guildId: string, channelId: string, messageId: str
       logger.error(`Echec du traitement du message ${messageId} du salon ${channelId} (curseur inchange)`, error);
       issue = "echec";
     }
+
+    // rattrapage pas encore passe sur ce salon : le curseur resterait au-dela de messages encore a rattraper
+    if (attente.enAttente(channelId)) return;
 
     const nouvelle = suivi.enregistrer(messageId, issue);
     if (nouvelle === null) {
