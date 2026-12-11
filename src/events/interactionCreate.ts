@@ -22,12 +22,14 @@ import { getTicketByChannel, getTicketById, markTicketClosed } from "../services
 import {
   MAX_RECRUITMENT_ATTACHMENTS,
   assignRecruiter,
+  canSubmitApplication,
   getApplicationSummary,
   saveAnswers,
   saveLogMessageRef,
   setStatus as setApplicationStatus,
 } from "../services/recruitmentService.js";
 import {
+  MAX_ANSWER_LENGTH,
   RECRUITMENT_STATUS_CHOICES,
   applyRecruitmentAcceptance,
   buildRecruitmentActionRow,
@@ -95,6 +97,7 @@ import {
   setShopProfile,
 } from "../services/guildConfigService.js";
 import {
+  MAX_QUESTION_LABEL_LENGTH,
   addQuestion as addRecruitmentQuestion,
   getEffectiveQuestions,
   listQuestions as listRecruitmentQuestions,
@@ -217,6 +220,10 @@ async function handleRecruitmentStartForm(interaction: Interaction): Promise<voi
   if (!interaction.isButton() || !interaction.guildId || !interaction.channelId) return;
 
   const ticket = await getTicketByChannel(interaction.channelId);
+  if (ticket && !canSubmitApplication(ticket.openerId, interaction.user.id)) {
+    await interaction.reply({ content: "Seul le candidat peut remplir cette candidature.", ephemeral: true });
+    return;
+  }
   if (ticket) {
     const application = await getApplicationSummary(ticket.id);
     if (application?.submittedAt) {
@@ -230,8 +237,9 @@ async function handleRecruitmentStartForm(interaction: Interaction): Promise<voi
   const rows = questions.map((question, index) => {
     const input = new TextInputBuilder()
       .setCustomId(`q${index}`)
-      .setLabel(question.label)
+      .setLabel(question.label.slice(0, MAX_QUESTION_LABEL_LENGTH))
       .setStyle(question.style === "PARAGRAPH" ? TextInputStyle.Paragraph : TextInputStyle.Short)
+      .setMaxLength(MAX_ANSWER_LENGTH)
       .setRequired(true);
     return new ActionRowBuilder<TextInputBuilder>().addComponents(input);
   });
@@ -264,15 +272,16 @@ async function handleRecruitmentStartForm(interaction: Interaction): Promise<voi
 async function handleRecruitmentSubmitForm(interaction: Interaction): Promise<void> {
   if (!interaction.isModalSubmit() || !interaction.channelId || !interaction.guildId) return;
 
+  // Reponse differee d'entree : l'enregistrement et l'envoi du recap peuvent depasser les 3 s de Discord.
+  await interaction.deferReply({ ephemeral: true });
+
   const ticket = await getTicketByChannel(interaction.channelId);
   if (!ticket || ticket.type !== "RECRUITMENT") {
-    await interaction.reply({ content: "Ce salon n'est pas rattaché à une candidature.", ephemeral: true });
+    await interaction.editReply({ content: "Ce salon n'est pas rattaché à une candidature." });
     return;
   }
-
-  const existing = await getApplicationSummary(ticket.id);
-  if (existing?.submittedAt) {
-    await interaction.reply({ content: "Vous avez déjà soumis votre candidature.", ephemeral: true });
+  if (!canSubmitApplication(ticket.openerId, interaction.user.id)) {
+    await interaction.editReply({ content: "Seul le candidat peut remplir cette candidature." });
     return;
   }
 
@@ -282,26 +291,39 @@ async function handleRecruitmentSubmitForm(interaction: Interaction): Promise<vo
     answer: interaction.fields.getTextInputValue(`q${index}`),
   }));
 
+  // `saveAnswers` pose `submittedAt` de facon atomique : `null` = deja soumis (y compris par une soumission simultanee).
   const application = await saveAnswers(ticket.id, answers);
+  if (!application) {
+    await interaction.editReply({ content: "Vous avez déjà soumis votre candidature." });
+    return;
+  }
 
-  const logChannel = await resolveRecruitmentLogChannel(interaction.client, interaction.guildId, ticket.channelId);
-  if (logChannel) {
-    const embeds = buildRecruitmentEmbed(ticket, application);
-    const message = await logChannel.send({
-      embeds,
-      components: [buildRecruitmentActionRow(ticket.id)],
-    });
-    await saveLogMessageRef(ticket.id, logChannel.id, message.id);
+  try {
+    const logChannel = await resolveRecruitmentLogChannel(interaction.client, interaction.guildId, ticket.channelId);
+    if (logChannel) {
+      const embeds = buildRecruitmentEmbed(ticket, application);
+      const message = await logChannel.send({
+        embeds,
+        components: [buildRecruitmentActionRow(ticket.id)],
+      });
+      await saveLogMessageRef(ticket.id, logChannel.id, message.id);
+    }
+  } catch (error) {
+    // Les reponses sont deja enregistrees : le candidat doit quand meme recevoir son bouton de fichiers.
+    logger.error(`Echec d'envoi du recap de candidature pour le ticket ${ticket.id}`, error);
   }
 
   const finishButton = new ButtonBuilder()
     .setCustomId(`recruitment:finish-attachments:${ticket.id}`)
     .setLabel("J'ai terminé d'envoyer mes fichiers")
     .setStyle(ButtonStyle.Primary);
-  await interaction.reply({
+  await interaction.editReply({ content: "Formulaire envoyé, merci !" });
+  // Message public (comme avant) : le bouton reste dans le salon meme si la reponse ephemere disparait.
+  await interaction.followUp({
     content:
       "Formulaire envoyé, merci ! Notre équipe va examiner votre candidature. " +
-      "Vous pouvez envoyer des photos directement dans ce salon si besoin, puis cliquer sur le bouton ci-dessous une fois terminé.",
+      `Si vous avez des fichiers à joindre (${MAX_RECRUITMENT_ATTACHMENTS} maximum, images png, jpg ou webp, 8 Mo maximum chacune), ` +
+      "envoyez-les directement dans ce salon, puis cliquez sur le bouton ci-dessous une fois terminé.",
     components: [new ActionRowBuilder<ButtonBuilder>().addComponents(finishButton)],
   });
 }
@@ -364,7 +386,7 @@ async function handleRecruitmentFinishAttachments(interaction: Interaction, tick
 
   const channel = await interaction.client.channels.fetch(interaction.channelId);
   if (!channel?.isTextBased() || channel.isDMBased()) {
-    await interaction.editReply({ content: "Salon introuvable, réessaie plus tard." });
+    await interaction.editReply({ content: "Salon introuvable, veuillez réessayer plus tard." });
     return;
   }
 
@@ -405,7 +427,7 @@ async function handleRecruitmentFinishAttachments(interaction: Interaction, tick
         continue;
       }
       logger.warn(`Echec de telechargement de la piece jointe ${name} pour le ticket ${ticketId}`, error);
-      rejected.push(`${name} (échec du téléchargement, réessaie)`);
+      rejected.push(`${name} (échec du téléchargement, veuillez réessayer)`);
     }
   }
 
@@ -1852,7 +1874,7 @@ async function handleRecruitmentAddQuestionStyle(interaction: Interaction): Prom
 
   const style = interaction.values[0];
   const modal = new ModalBuilder().setCustomId(`panel:recruitment:add-question-modal:${style}`).setTitle("Ajouter une question");
-  const labelInput = new TextInputBuilder().setCustomId("label").setLabel("Intitulé de la question").setStyle(TextInputStyle.Short).setRequired(true);
+  const labelInput = new TextInputBuilder().setCustomId("label").setLabel("Intitulé de la question").setStyle(TextInputStyle.Short).setMaxLength(MAX_QUESTION_LABEL_LENGTH).setRequired(true);
   modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(labelInput));
   await interaction.showModal(modal);
 }

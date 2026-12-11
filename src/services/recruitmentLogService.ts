@@ -31,6 +31,9 @@ import { logger } from "../utils/logger.js";
  * du message.
  */
 
+/** Longueur max d'une reponse du formulaire : 5 questions x 1000 car. restent sous les 6000 car. d'un message d'embeds. */
+export const MAX_ANSWER_LENGTH = 1000;
+
 /** Etapes du pipeline de recrutement proposees dans le menu deroulant "Statut". */
 export const RECRUITMENT_STATUS_CHOICES = [
   { name: "En attente", value: "PENDING" },
@@ -71,11 +74,15 @@ export function buildRecruitmentEmbed(
       { name: "Ticket", value: `<#${ticket.channelId}>`, inline: true },
       { name: "Statut", value: `**${recruitmentStatusLabel(application.status)}**`, inline: true },
       { name: "Recruteur", value: application.recruiterId ? `<@${application.recruiterId}>` : "non assigné", inline: true },
-      ...application.answers.map((a) => ({ name: a.question, value: a.answer || "-" }))
+      // Limites d'embed Discord (nom 256, valeur 1024) : les reponses deja en base peuvent depasser
+      // les 1000 car. du modal actuel ; sans troncature l'envoi du recap echouerait.
+      ...application.answers.map((a) => ({ name: a.question.slice(0, 256), value: a.answer.slice(0, MAX_ANSWER_LENGTH) || "-" }))
     );
 
   const imageEmbeds: EmbedBuilder[] = [];
-  if (application.attachments.length > 0) {
+  if (application.attachments.length === 0) {
+    embed.addFields({ name: "Pièces jointes", value: "En attente du candidat" });
+  } else {
     embed.addFields({
       name: "Pièces jointes",
       value: application.attachments.map((a, i) => a.filename || `Fichier ${i + 1}`).join("\n"),

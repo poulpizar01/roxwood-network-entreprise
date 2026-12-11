@@ -2,6 +2,7 @@ import type { ApplicationStatus } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { storeImage } from "../utils/imageAttachment.js";
 import { getTicketById } from "./ticketService.js";
+import { logger } from "../utils/logger.js";
 import { dispatchWebhook } from "./webhookDispatcher.js";
 
 /**
@@ -55,10 +56,23 @@ export async function createApplication(ticketId: string) {
 }
 
 /**
+ * Seul le candidat (`ticket.openerId`) remplit sa candidature : ni le staff ni une personne
+ * ajoutee au ticket. Un ticket sans `openerId` connu reste ouvert a tous (rien a comparer).
+ */
+export function canSubmitApplication(openerId: string | null, userId: string): boolean {
+  return !openerId || openerId === userId;
+}
+
+/**
  * Enregistre les reponses du candidat au formulaire (modal Discord) et marque la candidature
- * comme soumise (`submittedAt`). Suppose que la candidature existe deja (creee a l'ouverture
- * du ticket) : leve une erreur sinon (`findUniqueOrThrow`), ce qui ne devrait arriver que si
- * le canal n'a pas ete correctement suivi comme ticket RECRUITMENT.
+ * comme soumise (`submittedAt`), en une transaction : `submittedAt` est pose le premier par un
+ * `updateMany` conditionnel (`submittedAt: null`), donc deux soumissions simultanees ne peuvent
+ * pas toutes deux ecrire les reponses. Renvoie `null` si la candidature est deja soumise.
+ * Suppose que la candidature existe deja (creee a l'ouverture du ticket) : leve une erreur
+ * sinon (`findUniqueOrThrow`).
+ *
+ * Le webhook `recruitment.updated` part sans attente (le site peut etre lent) : un echec est
+ * seulement journalise.
  *
  * @param ticketId - id du ticket (pas le channelId Discord)
  * @param answers - paires question/reponse dans l'ordre du formulaire
@@ -66,17 +80,24 @@ export async function createApplication(ticketId: string) {
 export async function saveAnswers(ticketId: string, answers: { question: string; answer: string }[]) {
   const application = await prisma.recruitmentApplication.findUniqueOrThrow({ where: { ticketId } });
 
-  await prisma.recruitmentAnswer.createMany({
-    data: answers.map((a) => ({ applicationId: application.id, question: a.question, answer: a.answer })),
+  const claimed = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.recruitmentApplication.updateMany({
+      where: { id: application.id, submittedAt: null },
+      data: { submittedAt: new Date() },
+    });
+    if (count === 0) return false;
+    await tx.recruitmentAnswer.createMany({
+      data: answers.map((a) => ({ applicationId: application.id, question: a.question, answer: a.answer })),
+    });
+    return true;
   });
+  if (!claimed) return null;
 
-  const updated = await prisma.recruitmentApplication.update({
+  dispatchRecruitmentUpdated(ticketId).catch((error) => logger.error(`Echec d'envoi du webhook recruitment.updated pour le ticket ${ticketId}`, error));
+  return prisma.recruitmentApplication.findUniqueOrThrow({
     where: { id: application.id },
-    data: { submittedAt: new Date() },
     include: { answers: true, attachments: true },
   });
-  await dispatchRecruitmentUpdated(ticketId);
-  return updated;
 }
 
 /** Fait avancer la candidature dans le pipeline (PENDING / INTERVIEW / ACCEPTED / REJECTED). */

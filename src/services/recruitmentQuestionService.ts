@@ -11,6 +11,9 @@ import { prisma } from "../db/prisma.js";
 /** Nombre maximum de questions par guilde. Contrainte Discord : un modal ne peut afficher que 5 `TextInputComponent` au plus. */
 const MAX_QUESTIONS = 5;
 
+/** Longueur max d'un intitule : limite Discord du libelle d'un champ de modal. */
+export const MAX_QUESTION_LABEL_LENGTH = 45;
+
 export type QuestionLike = { label: string; style: RecruitmentFieldStyle };
 
 /** Questions par defaut, utilisees tant qu'aucune n'est configuree pour la guilde. */
@@ -38,9 +41,12 @@ export async function getEffectiveQuestions(guildId: string): Promise<QuestionLi
 
 /**
  * Ajoute une question au formulaire de cette guilde.
- * @throws si la guilde a deja atteint `MAX_QUESTIONS`.
+ * @throws si l'intitule depasse `MAX_QUESTION_LABEL_LENGTH` ou si la guilde a deja atteint `MAX_QUESTIONS`.
  */
 export async function addQuestion(guildId: string, label: string, style: RecruitmentFieldStyle) {
+  if (label.length > MAX_QUESTION_LABEL_LENGTH) {
+    throw new Error(`L'intitulé ne peut pas dépasser ${MAX_QUESTION_LABEL_LENGTH} caractères (limite Discord).`);
+  }
   const existing = await listQuestions(guildId);
   if (existing.length >= MAX_QUESTIONS) {
     throw new Error(`Le formulaire ne peut pas avoir plus de ${MAX_QUESTIONS} questions (limite Discord).`);
