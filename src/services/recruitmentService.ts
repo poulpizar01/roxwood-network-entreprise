@@ -1,7 +1,7 @@
 import type { ApplicationStatus } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
-import { storeImage } from "../utils/imageAttachment.js";
-import { getTicketById } from "./ticketService.js";
+import { deleteStoredImage, storeImage } from "../utils/imageAttachment.js";
+import { getTicketById, reopenTicket } from "./ticketService.js";
 import { logger } from "../utils/logger.js";
 import { dispatchWebhook } from "./webhookDispatcher.js";
 
@@ -57,10 +57,12 @@ export async function createApplication(ticketId: string) {
 
 /**
  * Seul le candidat (`ticket.openerId`) remplit sa candidature : ni le staff ni une personne
- * ajoutee au ticket. Un ticket sans `openerId` connu reste ouvert a tous (rien a comparer).
+ * ajoutee au ticket. Un ticket sans `openerId` connu est refuse a tous : sans candidat identifie,
+ * n'importe quel membre pourrait remplir la candidature ou y joindre des fichiers (le staff
+ * traite ce cas a la main).
  */
 export function canSubmitApplication(openerId: string | null, userId: string): boolean {
-  return !openerId || openerId === userId;
+  return openerId !== null && openerId === userId;
 }
 
 /**
@@ -102,6 +104,10 @@ export async function saveAnswers(ticketId: string, answers: { question: string;
 
 /** Fait avancer la candidature dans le pipeline (PENDING / INTERVIEW / ACCEPTED / REJECTED). */
 export async function setStatus(ticketId: string, status: ApplicationStatus) {
+  const previous = await prisma.recruitmentApplication.findUnique({ where: { ticketId }, select: { status: true } });
+  // « Refusé » clot le ticket (voir `closeTicketIfRejected`) : en sortir (ex. refus puis acceptation,
+  // aussi via le monitoring) le rouvre, sinon la retention purgerait les pieces jointes d'un candidat accepte.
+  if (previous?.status === "REJECTED" && status !== "REJECTED") await reopenTicket(ticketId);
   const updated = await prisma.recruitmentApplication.update({ where: { ticketId }, data: { status } });
   await dispatchRecruitmentUpdated(ticketId);
   return updated;
@@ -144,20 +150,28 @@ export async function addAttachments(
   const created = await prisma.$transaction(
     files.map((f) => prisma.recruitmentAttachment.create({ data: { applicationId: application.id, filename: f.filename } }))
   );
-  await Promise.all(
+  const results = await Promise.allSettled(
     created.map(async (row, i) => {
       const file = files[i];
+      const key = `recruitment-attachments/${row.id}`;
       try {
-        const stored = await storeImage(`recruitment-attachments/${row.id}`, file.data, { contentType: file.contentType, name: file.filename });
+        const stored = await storeImage(key, file.data, { contentType: file.contentType, name: file.filename });
         await prisma.recruitmentAttachment.update({ where: { id: row.id }, data: { imageUrl: stored.url } });
       } catch (error) {
-        // Evite une ligne orpheline (imageUrl jamais renseigne) qui ferait croire a un succes
-        // au prochain clic du candidat sur "J'ai termine" (voir handleRecruitmentFinishAttachments).
-        await prisma.recruitmentAttachment.delete({ where: { id: row.id } }).catch(() => {});
+        // Un `update` rate apres un upload reussi laisserait l'objet orphelin sur le CDN.
+        await deleteStoredImage(key).catch(() => {});
         throw error;
       }
     })
   );
+  // Tout ou rien : en cas d'echec partiel, on defait tout pour que le candidat puisse reessayer
+  // (sinon les lignes restantes feraient repondre "deja enregistres" au prochain clic).
+  const failure = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failure) {
+    await Promise.all(created.map((row) => deleteStoredImage(`recruitment-attachments/${row.id}`).catch(() => {})));
+    await prisma.recruitmentAttachment.deleteMany({ where: { id: { in: created.map((row) => row.id) } } }).catch(() => {});
+    throw failure.reason;
+  }
   await dispatchRecruitmentUpdated(ticketId);
   return created;
 }

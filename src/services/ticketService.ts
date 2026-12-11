@@ -100,6 +100,11 @@ export async function markTicketClosed(channelId: string, guildId: string): Prom
   logger.info(`Ticket ferme : ${channelId} (guild ${guildId})`);
 }
 
+/** Rouvre un ticket marque ferme (statut OPEN, `closedAt` efface). No-op s'il est deja ouvert. */
+export async function reopenTicket(ticketId: string): Promise<void> {
+  await prisma.ticket.updateMany({ where: { id: ticketId, status: "CLOSED" }, data: { status: "OPEN", closedAt: null } });
+}
+
 /**
  * Renseigne `firstStaffReplyAt` la premiere fois qu'un membre du staff repond dans le ticket.
  * La clause `firstStaffReplyAt: null` dans le `where` rend l'operation idempotente : les

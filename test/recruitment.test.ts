@@ -3,12 +3,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { canSubmitApplication } from "../src/services/recruitmentService.js";
 import { addQuestion } from "../src/services/recruitmentQuestionService.js";
-import { buildRecruitmentEmbed } from "../src/services/recruitmentLogService.js";
+import { buildRecruitmentEmbed, safeAttachmentName } from "../src/services/recruitmentLogService.js";
 
 test("seul le candidat remplit sa candidature", () => {
   assert.equal(canSubmitApplication("u1", "u1"), true);
   assert.equal(canSubmitApplication("u1", "staff"), false);
-  assert.equal(canSubmitApplication(null, "u1"), true);
+  assert.equal(canSubmitApplication(null, "u1"), false);
+});
+
+test("nom de pièce jointe : caractères hors [A-Za-z0-9_.-] remplacés", () => {
+  assert.equal(safeAttachmentName("ma photo (1).png"), "ma_photo__1_.png");
+  assert.equal(safeAttachmentName("ok-1_a.png"), "ok-1_a.png");
 });
 
 test("un intitule de plus de 45 caracteres est refuse", async () => {

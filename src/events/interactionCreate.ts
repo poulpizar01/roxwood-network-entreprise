@@ -373,9 +373,38 @@ async function fetchMessagesSince(channel: TextBasedChannel, sinceTimestamp: num
 async function handleRecruitmentFinishAttachments(interaction: Interaction, ticketId: string): Promise<void> {
   if (!interaction.isButton() || !interaction.channelId) return;
 
+  // Verrou par ticket (le bot tourne en une seule instance) : un double clic traiterait deux fois les fichiers.
+  if (finishingAttachments.has(ticketId)) {
+    await interaction.reply({ content: "Envoi des fichiers déjà en cours.", ephemeral: true });
+    return;
+  }
+  finishingAttachments.add(ticketId);
+  try {
+    await finishRecruitmentAttachments(interaction, ticketId);
+  } catch (error) {
+    logger.error(`Echec de l'enregistrement des pieces jointes du ticket ${ticketId}`, error);
+    const content = "Une erreur est survenue lors de l'enregistrement de vos fichiers, veuillez réessayer.";
+    if (interaction.deferred || interaction.replied) await interaction.editReply({ content }).catch(() => {});
+    else await interaction.reply({ content, ephemeral: true }).catch(() => {});
+  } finally {
+    finishingAttachments.delete(ticketId);
+  }
+}
+
+/** Tickets dont les fichiers de candidature sont en cours d'enregistrement (voir `handleRecruitmentFinishAttachments`). */
+const finishingAttachments = new Set<string>();
+
+async function finishRecruitmentAttachments(interaction: ButtonInteraction, ticketId: string): Promise<void> {
   const ticket = await getTicketById(ticketId);
-  if (!ticket || ticket.type !== "RECRUITMENT") return;
-  if (ticket.openerId && interaction.user.id !== ticket.openerId) {
+  if (!ticket || ticket.type !== "RECRUITMENT") {
+    await interaction.reply({ content: "Candidature introuvable.", ephemeral: true });
+    return;
+  }
+  if (ticket.openerId === null) {
+    await interaction.reply({ content: "Le candidat de cette candidature est inconnu : veuillez contacter le staff.", ephemeral: true });
+    return;
+  }
+  if (!canSubmitApplication(ticket.openerId, interaction.user.id)) {
     await interaction.reply({ content: "Seul le candidat peut valider ses propres fichiers.", ephemeral: true });
     return;
   }
@@ -484,10 +513,11 @@ async function handleRecruitmentStatusButton(interaction: Interaction, ticketId:
     return;
   }
 
+  const currentStatus = (await getApplicationSummary(ticketId))?.status;
   const select = new StringSelectMenuBuilder()
     .setCustomId(`recruitment:set-status:${ticketId}`)
     .setPlaceholder("Choisir une étape")
-    .addOptions(RECRUITMENT_STATUS_CHOICES.map((c) => ({ label: c.name, value: c.value })));
+    .addOptions(RECRUITMENT_STATUS_CHOICES.map((c) => ({ label: c.name, value: c.value, default: c.value === currentStatus })));
 
   const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
   await interaction.reply({ components: [row], ephemeral: true });
@@ -845,10 +875,11 @@ async function handleOrderStatusButton(interaction: Interaction, ticketId: strin
     return;
   }
 
+  const currentStatus = (await getOrderByTicket(ticketId))?.status;
   const select = new StringSelectMenuBuilder()
     .setCustomId(`order:set-status:${ticketId}`)
     .setPlaceholder("Choisir un statut")
-    .addOptions(ORDER_STATUS_CHOICES.map((c) => ({ label: c.name, value: c.value })));
+    .addOptions(ORDER_STATUS_CHOICES.map((c) => ({ label: c.name, value: c.value, default: c.value === currentStatus })));
 
   const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
   await interaction.reply({ components: [row], ephemeral: true });

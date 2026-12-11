@@ -157,6 +157,11 @@ export async function refreshRecruitmentLogMessage(client: Client, ticketId: str
   }
 }
 
+/** Nom utilisable dans `attachment://` : les espaces et caracteres speciaux empechent l'affichage de l'image. */
+export function safeAttachmentName(name: string): string {
+  return name.replace(/[^A-Za-z0-9_.-]/g, "_");
+}
+
 /**
  * Charge et affiche, en une seule fois, les pieces jointes (images) que le candidat a envoyees
  * dans le salon du ticket — declenchee par le bouton "J'ai terminé d'envoyer mes fichiers" (voir
@@ -217,7 +222,7 @@ export async function finalizeRecruitmentAttachments(
     // `uniqueName` (plutot que `a.filename` tel quel) : plusieurs fichiers du candidat peuvent
     // partager le meme nom, ce qui rendrait ambigue la reference `attachment://` de chacun dans
     // le meme message.
-    const uniqueName = `${i}-${a.filename || "fichier"}`;
+    const uniqueName = `${i}-${safeAttachmentName(a.filename || "fichier")}`;
     const image = await resolveImageDisplay({ url: a.imageUrl, filename: a.filename }, `recruitment-attachments/${a.id}`, uniqueName);
     if (!image?.attachment) continue;
     uploadFiles.push(image.attachment);
