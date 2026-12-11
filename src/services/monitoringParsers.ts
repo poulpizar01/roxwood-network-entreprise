@@ -27,6 +27,18 @@ export type SaleParseResult = {
   sellerName: string;
 };
 
+/** Montant entier avec milliers eventuels ("1500", "1 500", "1,500", "1.500", espaces insecables compris). */
+const MONTANT = String.raw`(\d{1,3}(?:[ \u00a0\u202f,.]\d{3})+|\d+)`;
+/** Pourcentage, eventuellement decimal ("7", "7.5", "7,5"). */
+const POURCENT = String.raw`(\d+(?:[.,]\d+)?)`;
+const montant = (texte: string) => Number(texte.replace(/\D/g, ""));
+
+/**
+ * Un log de monitoring n'est accepte que s'il vient d'un webhook (les humains et les bots ne portent pas de
+ * `webhookId`) : le jobId de l'embed est public, il ne prouve rien sur l'auteur.
+ */
+export const estMessageWebhook = (message: { webhookId?: string | null }): boolean => Boolean(message.webhookId);
+
 /** "prise de service (Oil RoxWood)" / "fin de service (Oil RoxWood)". */
 export function parseShift(description: string): ShiftParseResult | null {
   if (/^prise de service/i.test(description)) return { direction: "in" };
@@ -67,20 +79,20 @@ export function parseSafe(description: string): SafeParseResult | null {
  * "paiement d'une facture d'entreprise de {montant} ..." (facture a une autre entreprise, champs toJobId/toJobName).
  */
 export function parseInvoice(description: string): InvoiceParseResult | null {
-  const match = /^paiement d'une facture(?: d'entreprise)? de (\d+) \(taxes (\d+)%\) par (.+)$/.exec(description);
+  const match = new RegExp(String.raw`^paiement d'une facture(?: d'entreprise)? de ${MONTANT} \(taxes ${POURCENT}%\) par (.+)$`).exec(description);
   if (!match) return null;
-  return { amount: Number(match[1]), taxPercent: Number(match[2]), payerName: match[3].trim() };
+  return { amount: montant(match[1]), taxPercent: Number(match[2].replace(",", ".")), payerName: match[3].trim() };
 }
 
 /** "Vente de {N}x {Item} pour {total}$ par {vendeur}. {part}$ pour la société". */
 export function parseSale(description: string): SaleParseResult | null {
-  const match = /^Vente de (\d+)x (.+?) pour (\d+)\$ par (.+?)\. (\d+)\$ pour la société$/.exec(description);
+  const match = new RegExp(String.raw`^Vente de (\d+)x (.+?) pour ${MONTANT}\$ par (.+?)\. ${MONTANT}\$ pour la société$`).exec(description);
   if (!match) return null;
   return {
     quantity: Number(match[1]),
     itemLabel: match[2],
-    totalPrice: Number(match[3]),
+    totalPrice: montant(match[3]),
     sellerName: match[4].trim(),
-    companyShare: Number(match[5]),
+    companyShare: montant(match[5]),
   };
 }

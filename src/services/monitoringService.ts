@@ -7,7 +7,7 @@ import { getApplicationSummary, setStatus as setApplicationStatus } from "./recr
 import { applyRecruitmentAcceptance, refreshRecruitmentLogMessage } from "./recruitmentLogService.js";
 import { getItemStock, recordSafeMovement } from "./monitoringSafeService.js";
 import { dispatchWebhook, type WebhookEventType } from "./webhookDispatcher.js";
-import { TYPES_SUIVIS, suivreMessage } from "./monitoringCursorService.js";
+import { TYPES_SUIVIS, filesSalons, suivreMessage } from "./monitoringCursorService.js";
 import type { Issue } from "./monitoringCursorCore.js";
 import {
   parseInvoice,
@@ -15,6 +15,7 @@ import {
   parseSafe,
   parseSale,
   parseShift,
+  estMessageWebhook,
   type RecruitmentParseResult,
   type SafeParseResult,
   type ShiftParseResult,
@@ -67,11 +68,16 @@ export async function ingestMonitoringMessage(message: Message<true>): Promise<b
     if (!cible) return false;
 
     if (message.embeds.length === 0) return false;
+    if (!estMessageWebhook(message)) {
+      logger.warn(`Log de monitoring ignore : message ${message.id} non posté par un webhook (salon ${message.channelId})`);
+      return false;
+    }
 
     if (TYPES_SUIVIS.has(cible.channelConfig.type)) {
       await suivreMessage(message.guildId, message.channelId, message.id, () => traiterEmbeds(message, cible, false));
     } else {
-      await traiterEmbeds(message, cible, false);
+      // Meme file par salon pour tous les types : fin/prise de service et mouvements de coffre gardent leur ordre.
+      await filesSalons.enfiler(message.channelId, () => traiterEmbeds(message, cible, false));
     }
     return true;
   } catch (error) {
@@ -89,6 +95,7 @@ export async function traiterMessageSuivi(message: Message<true>, rejeu: boolean
   const cible = await trouverCible(message);
   if (!cible) return "echec"; // configuration retiree pendant le rattrapage : on ne sait pas, le curseur ne bouge pas
   if (message.embeds.length === 0) return "ignore";
+  if (!estMessageWebhook(message)) return "ignore";
   return traiterEmbeds(message, cible, rejeu);
 }
 

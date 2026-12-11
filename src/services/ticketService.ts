@@ -2,6 +2,7 @@ import type { NonThreadGuildBasedChannel, PermissionOverwrites } from "discord.j
 import type { Ticket, TicketType } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { logger } from "../utils/logger.js";
+import { getGuildConfig, isTicketManager } from "./guildConfigService.js";
 
 /**
  * Service central du cycle de vie d'un ticket : creation/detection, fermeture, suivi d'activite.
@@ -9,17 +10,43 @@ import { logger } from "../utils/logger.js";
  */
 
 /**
- * Devine l'utilisateur ayant ouvert le ticket a partir des permission overwrites du canal.
- * Ticket Tool accorde un acces explicite (overwrite de type "membre") au client qui ouvre
- * le ticket ; on prend donc le premier overwrite de type membre qui n'est pas le bot lui-meme.
- * Best-effort : retourne `null` si aucun overwrite pertinent n'est trouve.
+ * Premier candidat qui n'est ni un bot ni un gestionnaire de la categorie, dans l'ordre donne (stable : l'ordre des
+ * overwrites). `ambigu` si plusieurs restent : on garde le premier, l'appelant journalise.
  */
-function guessOpenerId(channel: NonThreadGuildBasedChannel): string | null {
+export function choisirOuvreur(
+  candidats: { id: string; bot: boolean; gestionnaire: boolean }[]
+): { id: string | null; ambigu: boolean } {
+  const restants = candidats.filter((c) => !c.bot && !c.gestionnaire);
+  return { id: restants[0]?.id ?? null, ambigu: restants.length > 1 };
+}
+
+/**
+ * Devine l'utilisateur ayant ouvert le ticket a partir des permission overwrites du canal.
+ * Ticket Tool accorde un acces explicite (overwrite de type "membre") au client qui ouvre le ticket, mais aussi
+ * parfois a du staff : on ecarte le bot, les autres bots et les membres ayant un role de gestion de la categorie.
+ * Best-effort : retourne `null` si aucun candidat pertinent n'est trouve.
+ */
+async function guessOpenerId(channel: NonThreadGuildBasedChannel, categoryId: string): Promise<string | null> {
   const botUserId = channel.client.user?.id;
   const overwrites = [...channel.permissionOverwrites.cache.values()] as PermissionOverwrites[];
   // type === 1 correspond a OverwriteType.Member (0 = Role) dans discord.js.
-  const memberOverwrite = overwrites.find((overwrite) => overwrite.type === 1 && overwrite.id !== botUserId);
-  return memberOverwrite?.id ?? null;
+  const ids = overwrites.filter((o) => o.type === 1 && o.id !== botUserId).map((o) => o.id);
+  const config = await getGuildConfig(channel.guildId);
+  const candidats = await Promise.all(
+    ids.map(async (id) => {
+      const member = await channel.guild.members.fetch(id).catch(() => null);
+      return {
+        id,
+        // membre introuvable (parti) : on ne peut pas le verifier, on le garde comme candidat
+        bot: member?.user.bot ?? false,
+        gestionnaire: member ? isTicketManager(config, categoryId, [...member.roles.cache.keys()]) : false,
+      };
+    })
+  );
+  const { id, ambigu } = choisirOuvreur(candidats);
+  if (!id) logger.warn(`Ouvreur du ticket introuvable dans ${channel.id} (guild ${channel.guildId})`);
+  else if (ambigu) logger.warn(`Ouvreur ambigu dans ${channel.id} (guild ${channel.guildId}) : ${id} retenu parmi plusieurs`);
+  return id;
 }
 
 /**
@@ -47,7 +74,7 @@ export async function trackTicketChannel(
       channelId: channel.id,
       categoryId,
       type,
-      openerId: guessOpenerId(channel),
+      openerId: await guessOpenerId(channel, categoryId),
     },
   });
 
@@ -115,7 +142,7 @@ export async function getTicketById(ticketId: string) {
  */
 export async function findLatestRecruitmentTicketByOpener(guildId: string, openerId: string) {
   return prisma.ticket.findFirst({
-    where: { guildId, openerId, type: "RECRUITMENT" },
+    where: { guildId, openerId, type: "RECRUITMENT", status: "OPEN" },
     orderBy: { createdAt: "desc" },
   });
 }
