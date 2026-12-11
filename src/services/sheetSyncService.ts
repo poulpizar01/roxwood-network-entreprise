@@ -26,7 +26,7 @@ const MAX_SHEET_BYTES = 5 * 1024 * 1024;
 export function parseGoogleSheetUrl(input: string): string {
   const trimmed = input.trim();
   const idMatch = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/.exec(trimmed);
-  if (!idMatch) throw new Error("Lien non reconnu : colle un lien Google Sheets de la forme https://docs.google.com/spreadsheets/d/…");
+  if (!idMatch) throw new Error("Lien non reconnu : collez un lien Google Sheets de la forme https://docs.google.com/spreadsheets/d/…");
 
   const gidMatch = /[#&?]gid=(\d+)/.exec(trimmed);
   const gid = gidMatch ? gidMatch[1] : "0";
@@ -104,13 +104,18 @@ export function parseCsv(text: string): string[][] {
  */
 export async function fetchSheetRows(csvUrl: string): Promise<string[][]> {
   const failure = (detail: string) =>
-    new Error(`Impossible de lire le Sheet (${detail}) — vérifie qu'il est bien partagé "Lecture" pour "Toute personne avec le lien".`);
+    new Error(`Impossible de lire le Sheet (${detail}) — vérifiez qu'il est bien partagé "Lecture" pour "Toute personne avec le lien".`);
   let url = new URL(csvUrl);
   let response: Response;
   // Redirections suivies a la main : chaque hote est controle avant la requete (Google redirige vers googleusercontent.com).
   for (let hops = 0; ; hops++) {
     if (!isGoogleSheetHost(url) || hops > 3) throw failure("adresse non autorisée");
-    response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    try {
+      response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    } catch (error) {
+      logger.warn("Échec réseau ou délai dépassé en lisant le Google Sheet", error);
+      throw new Error("Impossible de joindre Google Sheets (réseau ou délai dépassé). Réessayez plus tard.");
+    }
     const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
     if (!location) break;
     await response.body?.cancel();

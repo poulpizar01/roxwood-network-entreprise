@@ -26,5 +26,18 @@ test("le recap tronque les reponses deja en base au-dela de 1000 caracteres", ()
     { status: "PENDING", recruiterId: null, answers: [{ question: "Motivation", answer: "a".repeat(1500) }], attachments: [] }
   );
   const field = embed.data.fields!.find((f) => f.name === "Motivation")!;
-  assert.equal(field.value.length, 1000);
+  assert.equal(field.value.length, 1024);
+});
+
+test("ENT-1 : 1000 `*` échappés restent sous 1024 sans `\\` orphelin, et le total de l'embed reste sous 6000", () => {
+  const [embed] = buildRecruitmentEmbed(
+    { channelId: "c1", openerId: "u1" },
+    { status: "PENDING", recruiterId: null, attachments: [], answers: Array.from({ length: 8 }, (_, i) => ({ question: `Q${i}`, answer: "*".repeat(1000) })) }
+  );
+  const fields = embed.data.fields ?? [];
+  assert.ok(fields.every((f) => f.value.length <= 1024));
+  assert.ok(fields.some((f) => f.value.includes("réponses suivantes tronquées")));
+  const total = (embed.data.title?.length ?? 0) + (embed.data.footer?.text.length ?? 0) + fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
+  assert.ok(total <= 6000);
+  assert.ok(!/(^|[^\\])(\\\\)*\\$/.test(fields[4].value));
 });

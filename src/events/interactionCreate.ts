@@ -250,7 +250,10 @@ async function vetAssignableRole(interaction: RoleSelectMenuInteraction, roleId:
 export function describeInteractionError(error: unknown, channelId?: string | null, fallback = "Une erreur est survenue."): string {
   const code = (error as { code?: unknown } | null)?.code;
   if (code === 50013 || code === 50001) {
-    return `Le bot n'a pas la permission nécessaire dans ${channelId ? `le salon <#${channelId}>` : "ce salon"} (voir les permissions du rôle du bot).`;
+    // Un DiscordAPIError porte l'url de l'appel (.../channels/<id>/messages) : le salon visé n'est pas forcément celui du clic.
+    const url = (error as { url?: unknown }).url;
+    const target = (typeof url === "string" ? /\/channels\/(\d+)/.exec(url)?.[1] : undefined) ?? channelId;
+    return `Le bot n'a pas la permission nécessaire dans ${target ? `le salon <#${target}>` : "ce salon"} (voir les permissions du rôle du bot : Voir le salon, Envoyer des messages, Intégrer des liens, Joindre des fichiers).`;
   }
   return fallback;
 }
@@ -702,7 +705,7 @@ async function handleOrderSelectItem(interaction: Interaction): Promise<void> {
   const embed = new EmbedBuilder()
     .setTitle(item.name)
     .setColor(0x5865f2)
-    .addFields({ name: "Prix", value: `${item.price.toLocaleString("fr-FR")} $`, inline: true });
+    .addFields({ name: "Prix", value: `${formatMoney(item.price)}`, inline: true });
   if (item.description) embed.setDescription(item.description);
 
   const files = [];
@@ -827,7 +830,7 @@ async function handleOrderSubmitItem(interaction: Interaction, catalogItemId: st
   const quantityAnswer = answers.find((a) => a.field.style === "QUANTITY");
   if (quantityAnswer && parseQuantity(quantityAnswer.value) === null) {
     await interaction.reply({
-      content: `Quantité invalide : entre un nombre entier entre 1 et ${MAX_QUANTITY.toLocaleString("fr-FR")}, sans virgule ni point.`,
+      content: `Quantité invalide : saisissez un nombre entier entre 1 et ${MAX_QUANTITY.toLocaleString("fr-FR")}, sans virgule ni point.`,
       ephemeral: true,
     });
     return;
@@ -1173,7 +1176,7 @@ async function handleOrderSetDiscountModal(interaction: Interaction, ticketId: s
 
   const percent = parseBoundedInt(interaction.fields.getTextInputValue("percent"), 100);
   if (percent === null) {
-    await interaction.reply({ content: "Pourcentage invalide : entre un nombre entier entre 0 et 100.", ephemeral: true });
+    await interaction.reply({ content: "Pourcentage invalide : saisissez un nombre entier entre 0 et 100.", ephemeral: true });
     return;
   }
 
@@ -1547,7 +1550,7 @@ async function buildItemOptions(guildId: string) {
   const items = await listActive(guildId);
   return items.slice(0, 25).map((item) => ({
     label: item.name.slice(0, 100),
-    description: `${item.price.toLocaleString("fr-FR")} $`,
+    description: `${formatMoney(item.price)}`,
     value: item.id,
   }));
 }
@@ -1594,7 +1597,7 @@ async function handleServiceAddItemModal(interaction: Interaction): Promise<void
   }
   await refreshServicePanelMessage(interaction.client, interaction.guildId, interaction.channelId);
   await interaction.reply({
-    content: `Article **${name}** créé. Utilise "Changer la photo d'un article" pour lui ajouter une image.`,
+    content: `Article **${name}** créé. Utilisez "Changer la photo d'un article" pour lui ajouter une image.`,
     ephemeral: true,
   });
 }
@@ -1650,7 +1653,7 @@ async function handleServiceSetImageSelect(interaction: Interaction): Promise<vo
   if (!channel?.isTextBased() || channel.isDMBased()) return;
 
   const itemId = interaction.values[0];
-  await interaction.update({ content: "Envoie la photo de l'article en message dans ce salon (60 secondes)...", components: [] });
+  await interaction.update({ content: "Envoyez la photo de l'article en message dans ce salon (60 secondes)...", components: [] });
 
   const collected = await channel
     .awaitMessages({
@@ -1663,7 +1666,7 @@ async function handleServiceSetImageSelect(interaction: Interaction): Promise<vo
   const photoMessage = collected?.first();
   const attachment = photoMessage?.attachments.first();
   if (!photoMessage || !attachment) {
-    await interaction.editReply({ content: "Aucune image reçue à temps, réessaie avec le bouton." });
+    await interaction.editReply({ content: "Aucune image reçue à temps, réessayez avec le bouton." });
     return;
   }
   if (attachment.size > MAX_UPLOAD_SIZE_BYTES) {
@@ -1695,7 +1698,7 @@ async function handleServiceSetImageSelect(interaction: Interaction): Promise<vo
       return;
     }
     logger.error("Echec du telechargement de la photo d'article", error);
-    await interaction.editReply({ content: "Échec du téléchargement de l'image, réessaie avec le bouton." });
+    await interaction.editReply({ content: "Échec du téléchargement de l'image, réessayez avec le bouton." });
   }
 }
 
@@ -1855,7 +1858,7 @@ async function handlePanelServiceSetBanner(interaction: Interaction): Promise<vo
   const channel = await interaction.client.channels.fetch(interaction.channelId);
   if (!channel?.isTextBased() || channel.isDMBased()) return;
 
-  await interaction.reply({ content: "Envoie la bannière en message dans ce salon (60 secondes)...", ephemeral: true });
+  await interaction.reply({ content: "Envoyez la bannière en message dans ce salon (60 secondes)...", ephemeral: true });
 
   const collected = await channel
     .awaitMessages({
@@ -1868,7 +1871,7 @@ async function handlePanelServiceSetBanner(interaction: Interaction): Promise<vo
   const photoMessage = collected?.first();
   const attachment = photoMessage?.attachments.first();
   if (!photoMessage || !attachment) {
-    await interaction.editReply({ content: "Aucune image reçue à temps, réessaie avec le bouton." });
+    await interaction.editReply({ content: "Aucune image reçue à temps, réessayez avec le bouton." });
     return;
   }
   if (attachment.size > MAX_UPLOAD_SIZE_BYTES) {
@@ -1894,7 +1897,7 @@ async function handlePanelServiceSetBanner(interaction: Interaction): Promise<vo
       return;
     }
     logger.error("Echec du telechargement de la banniere", error);
-    await interaction.editReply({ content: "Échec du téléchargement de l'image, réessaie avec le bouton." });
+    await interaction.editReply({ content: "Échec du téléchargement de l'image, réessayez avec le bouton." });
   }
 }
 

@@ -35,6 +35,17 @@ import { logger } from "../utils/logger.js";
 /** Longueur max d'une reponse du formulaire : 5 questions x 1000 car. restent sous les 6000 car. d'un message d'embeds. */
 export const MAX_ANSWER_LENGTH = 1000;
 
+/** Echappe puis tronque a `max` (limite d'un champ d'embed) : l'echappement rallonge le texte, donc on coupe apres, sans laisser un `\\` orphelin. */
+export function clipEscaped(text: string, max = 1024): string {
+  let out = escapeMemberText(text).slice(0, max);
+  if ((/\\+$/.exec(out)?.[0].length ?? 0) % 2 === 1) out = out.slice(0, -1);
+  return out;
+}
+
+/** Plafond du total de texte d'un message d'embeds Discord. */
+const EMBED_TOTAL_LIMIT = 6000;
+const TRUNCATED_NOTICE = "… réponses suivantes tronquées";
+
 /** Etapes du pipeline de recrutement proposees dans le menu deroulant "Statut". */
 export const RECRUITMENT_STATUS_CHOICES = [
   { name: "En attente", value: "PENDING" },
@@ -76,19 +87,32 @@ export function buildRecruitmentEmbed(
       { name: "Ticket", value: `<#${ticket.channelId}>`, inline: true },
       { name: "Statut", value: `**${recruitmentStatusLabel(application.status)}**`, inline: true },
       { name: "Recruteur", value: application.recruiterId ? `<@${application.recruiterId}>` : "non assigné", inline: true },
-      // Limites d'embed Discord (nom 256, valeur 1024) : les reponses deja en base peuvent depasser
-      // les 1000 car. du modal actuel ; sans troncature l'envoi du recap echouerait.
-      ...application.answers.map((a) => ({ name: a.question.slice(0, 256), value: escapeMemberText(a.answer.slice(0, MAX_ANSWER_LENGTH)) || "-" }))
     );
+
+  const attachmentsValue = application.attachments.length === 0
+    ? "En attente du candidat"
+    : clipEscaped(application.attachments.map((a, i) => escapeMemberText(a.filename) || `Fichier ${i + 1}`).join("\n")) || "-";
+  // Limites d'embed Discord (nom 256, valeur 1024, total 6000) : les reponses deja en base peuvent etre
+  // plus longues que le modal actuel et l'echappement rallonge ; sans troncature l'envoi du recap echouerait.
+  const fixedLength = (embed.data.title?.length ?? 0) + (embed.data.footer?.text.length ?? 0) +
+    (embed.data.fields ?? []).reduce((n, f) => n + f.name.length + f.value.length, 0) + "Pièces jointes".length + attachmentsValue.length;
+  let used = fixedLength + TRUNCATED_NOTICE.length + 1;
+  for (const a of application.answers) {
+    const name = a.question.slice(0, 256) || "-";
+    const value = clipEscaped(a.answer) || "-";
+    if (used + name.length + value.length > EMBED_TOTAL_LIMIT) {
+      embed.addFields({ name: "…", value: TRUNCATED_NOTICE });
+      break;
+    }
+    used += name.length + value.length;
+    embed.addFields({ name, value });
+  }
 
   const imageEmbeds: EmbedBuilder[] = [];
   if (application.attachments.length === 0) {
-    embed.addFields({ name: "Pièces jointes", value: "En attente du candidat" });
+    embed.addFields({ name: "Pièces jointes", value: attachmentsValue });
   } else {
-    embed.addFields({
-      name: "Pièces jointes",
-      value: application.attachments.map((a, i) => escapeMemberText(a.filename) || `Fichier ${i + 1}`).join("\n"),
-    });
+    embed.addFields({ name: "Pièces jointes", value: attachmentsValue });
 
     for (const a of application.attachments) {
       const url = a.imageUrl ?? a.discordUrl;

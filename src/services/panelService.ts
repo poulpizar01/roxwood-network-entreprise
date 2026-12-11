@@ -7,6 +7,7 @@ import { listQuestions } from "./recruitmentQuestionService.js";
 import { listSubscriptions } from "./webhookSubscriptionService.js";
 import { describeSubscription } from "./webhookDispatcher.js";
 import { listSheetSyncs } from "./sheetSyncService.js";
+import { formatMoney, formatWeight } from "./orderService.js";
 import { logger } from "../utils/logger.js";
 
 /**
@@ -265,8 +266,8 @@ export async function buildServicePanelEmbed(guildId: string): Promise<EmbedBuil
   } else {
     const blocks = items.slice(0, 25).map((item) => {
       const fields = item.fields.length ? item.fields.map((f) => f.label).join(", ") : "aucun";
-      const weight = item.weightGrams !== null ? `${(item.weightGrams / 1000).toFixed(1)}kg` : "non renseigné";
-      return `**${item.name}** — ${item.price.toLocaleString("fr-FR")} $ (photo : ${item.imageFilename ? "oui" : "non"}, poids : ${weight})\nChamps : ${fields}`;
+      const weight = item.weightGrams !== null ? `${formatWeight(item.weightGrams)}` : "non renseigné";
+      return `**${item.name}** — ${formatMoney(item.price)} (photo : ${item.imageFilename ? "oui" : "non"}, poids : ${weight})\nChamps : ${fields}`;
     });
     packCatalogFields(blocks).forEach((value, i) => embed.addFields({ name: i === 0 ? "Catalogue" : "Catalogue (suite)", value }));
   }
@@ -278,7 +279,7 @@ export async function buildServicePanelEmbed(guildId: string): Promise<EmbedBuil
       `RIB : ${config?.shopRib ? clip(config.shopRib, 100) : "non configuré"}`,
       `Téléphone : ${config?.shopPhone ? clip(config.shopPhone, 100) : "non configuré"}`,
       `Message de remerciement : ${config?.shopThankYouMessage ? clip(config.shopThankYouMessage, 500) : "non configuré"}`,
-      `Capacité d'un camion : ${config?.truckCapacityGrams ? `${(config.truckCapacityGrams / 1000).toFixed(1)}kg` : "non configurée"}`,
+      `Capacité d'un camion : ${config?.truckCapacityGrams ? `${formatWeight(config.truckCapacityGrams)}` : "non configurée"}`,
       `Bannière : ${config?.shopBannerFilename ? "configurée" : "non configurée"}`,
     ].join("\n"),
   });
