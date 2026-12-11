@@ -18,6 +18,7 @@ const envSchema = z.object({
    * directement en base comme avant, aucune tentative d'appel au CDN.
    */
   CDN_TOKEN: z.string().optional(),
+  NODE_ENV: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

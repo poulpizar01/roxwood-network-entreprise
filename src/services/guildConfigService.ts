@@ -32,21 +32,23 @@ type GuildConfigWithCategories = GuildConfig & {
  * a chaque evenement Discord (channelCreate, messageCreate...). Invalide/rafraichi explicitement
  * a chaque ecriture via `refresh()` — pas de TTL, la donnee change rarement (commandes de config).
  */
-const cache = new Map<string, GuildConfigWithCategories>();
+// `null` = guilde sans config, memorise aussi (sinon une requete par message dans les guildes non configurees) ;
+// toute ecriture passe par ensureGuildConfig/refresh, qui remplacent l'entree.
+const cache = new Map<string, GuildConfigWithCategories | null>();
 
 /**
  * Recupere la config d'une guilde (avec ses categories), en passant par le cache si possible.
  * Retourne `null` si la guilde n'a jamais ete configuree (aucune commande `/config` executee).
  */
 export async function getGuildConfig(guildId: string): Promise<GuildConfigWithCategories | null> {
-  const cached = cache.get(guildId);
-  if (cached) return cached;
+  if (cache.has(guildId)) return cache.get(guildId) ?? null;
 
   const config = await prisma.guildConfig.findUnique({
     where: { guildId },
     include: { ticketCategories: true, monitoringChannels: true },
   });
-  if (config) cache.set(guildId, config);
+  // Ne pas ecraser une config creee entre-temps par ensureGuildConfig pendant la lecture.
+  if (config || !cache.has(guildId)) cache.set(guildId, config);
   return config;
 }
 

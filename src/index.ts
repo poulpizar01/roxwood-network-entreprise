@@ -9,6 +9,7 @@ import { onMessageCreate } from "./events/messageCreate.js";
 import { onMessageReactionAdd } from "./events/messageReactionAdd.js";
 import { onInteractionCreate } from "./events/interactionCreate.js";
 import { logger } from "./utils/logger.js";
+import { prisma } from "./db/prisma.js";
 
 // Point d'entree du bot : branche chaque evenement Discord ecoute sur son handler dedie
 // (un fichier par evenement dans src/events/), puis se connecte a la gateway Discord.
@@ -23,6 +24,31 @@ import { logger } from "./utils/logger.js";
 client.on(Events.Error, (error) => {
   logger.error("Erreur non geree sur le client Discord", error);
 });
+
+/** Rejet hors listener discord.js : on journalise sans quitter, pour ne pas couper le bot de toutes les guildes. */
+process.on("unhandledRejection", (reason) => {
+  logger.error("Promesse rejetee non geree", reason);
+});
+
+if (env.NODE_ENV === "production" && !env.CDN_TOKEN) {
+  logger.warn("CDN_TOKEN absent en production : les images seront stockees localement et perdues au prochain deploiement");
+}
+
+/** SIGTERM (docker stop) / SIGINT : ferme Discord et la base proprement, sortie forcee apres 20 s. */
+let arretEnCours = false;
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.on(signal, () => {
+    if (arretEnCours) return;
+    arretEnCours = true;
+    logger.info(`${signal} recu, arret du bot`);
+    setTimeout(() => process.exit(1), 20_000).unref();
+    void (async () => {
+      await Promise.resolve(client.destroy()).catch((e) => logger.error("Echec client.destroy", e));
+      await prisma.$disconnect().catch((e) => logger.error("Echec prisma.$disconnect", e));
+      process.exit(0);
+    })();
+  });
+}
 
 /** Une seule fois au demarrage : enregistre les commandes slash et lance le job d'escalade. */
 client.once(Events.ClientReady, onReady);
