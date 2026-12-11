@@ -435,3 +435,17 @@ export async function setRecruitmentStatusMessageId(guildId: string, messageId: 
   await prisma.guildConfig.update({ where: { guildId }, data: { recruitmentStatusMessageId: messageId } });
   return refresh(guildId);
 }
+
+/**
+ * Enregistre le depart (date) ou le retour (`null`) du bot dans une guilde. `updateMany` : no-op
+ * si la guilde n'a pas de config. Le cache est invalide plutot que modifie (la ligne peut ne pas exister).
+ */
+export async function setGuildLeftAt(guildId: string, leftAt: Date | null): Promise<void> {
+  await prisma.guildConfig.updateMany({ where: { guildId }, data: { leftAt } });
+  cache.delete(guildId);
+}
+
+/** Oublie la config en cache d'une guilde (apres sa purge, ses lignes n'existent plus). */
+export function forgetGuildConfig(guildId: string): void {
+  cache.delete(guildId);
+}

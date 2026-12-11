@@ -2,6 +2,8 @@ import { Events } from "discord.js";
 import { env } from "./config/env.js";
 import { client } from "./client.js";
 import { onReady } from "./events/ready.js";
+import { onGuildCreate } from "./events/guildCreate.js";
+import { onGuildDelete } from "./events/guildDelete.js";
 import { onChannelCreate } from "./events/channelCreate.js";
 import { onChannelDelete } from "./events/channelDelete.js";
 import { onChannelUpdate } from "./events/channelUpdate.js";
@@ -52,6 +54,9 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 
 /** Une seule fois au demarrage : enregistre les commandes slash et lance le job d'escalade. */
 client.once(Events.ClientReady, onReady);
+/** Le bot quitte / rejoint une guilde : date de depart enregistree, purge differee de 30 jours. */
+client.on(Events.GuildDelete, onGuildDelete);
+client.on(Events.GuildCreate, onGuildCreate);
 /** Nouveau canal cree : detecte l'ouverture d'un ticket si sa categorie est suivie. */
 client.on(Events.ChannelCreate, onChannelCreate);
 /** Canal supprime : signal principal de fermeture d'un ticket suivi. */

@@ -14,6 +14,8 @@ model GuildConfig {
   id                            String   @id @default(cuid())
   /// Id de la guilde Discord, cle metier utilisee partout ailleurs dans le code (pas `id`).
   guildId                       String   @unique
+  /// Date a laquelle le bot a quitte la guilde ; `null` tant qu'il y est. Purge des donnees 30 jours apres (guildPurgeService).
+  leftAt                        DateTime?
   /// Salon dedie ou sont postes les recaps de candidature (avec boutons Statut/S'assigner),
   /// pour que le suivi reste visible par le staff sans polluer le salon du ticket (partage
   /// avec le candidat). `null` = pas configure, le recap est poste dans le salon du ticket.

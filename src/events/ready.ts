@@ -7,6 +7,7 @@ import { startSheetSyncPolling } from "../services/sheetSyncService.js";
 import { startWebhookRetryPolling } from "../services/webhookDispatcher.js";
 import { demarrerRattrapage } from "../services/monitoringReplayService.js";
 import { runRetentionJob, startRetentionPolling } from "../services/retentionService.js";
+import { startGuildPurgePolling, syncGuildsAtStartup } from "../services/guildPurgeService.js";
 import { logger } from "../utils/logger.js";
 
 /**
@@ -68,4 +69,12 @@ export async function onReady(readyClient: Client<true>): Promise<void> {
   runRetentionJob().catch((error) => logger.error("Echec de la premiere purge de retention au demarrage", error));
   startRetentionPolling();
   logger.info("Purge de retention demarree (logs monitoring, pieces jointes de tickets fermes)");
+
+  try {
+    await syncGuildsAtStartup(readyClient);
+  } catch (error) {
+    logger.error("Echec de la synchronisation des guildes quittées au démarrage", error);
+  }
+  startGuildPurgePolling(readyClient);
+  logger.info("Purge des guildes quittées demarree (30 jours après le départ)");
 }
