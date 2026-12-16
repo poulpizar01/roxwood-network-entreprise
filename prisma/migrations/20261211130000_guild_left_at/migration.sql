@@ -1,0 +1,1 @@
+ALTER TABLE "GuildConfig" ADD COLUMN "leftAt" TIMESTAMP(3);
