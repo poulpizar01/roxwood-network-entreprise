@@ -282,6 +282,51 @@ export function isAbsenceApprover(config: GuildConfigWithCategories | null, memb
   return config.absenceApproverRoleIds.some((roleId) => memberRoleIds.includes(roleId));
 }
 
+/** Indique si un des roles donnes a ete designe par `/config panel-role` pour administrer le panneau. */
+export function isPanelAdmin(config: GuildConfigWithCategories | null, memberRoleIds: string[]): boolean {
+  return config?.panelAdminRoleIds.some((roleId) => memberRoleIds.includes(roleId)) ?? false;
+}
+
+/**
+ * Droit d'administrer le panneau et d'utiliser `/stats` : « Gerer le serveur » OU un role designe par
+ * `/config panel-role-add`. `roles` vient de `interaction.member.roles` (tableau d'ids ou gestionnaire de roles).
+ */
+export async function canAdministerPanel(
+  guildId: string,
+  permissions: { has(flag: bigint): boolean } | null,
+  roles: string[] | { cache: { keys(): Iterable<string> } } | undefined
+): Promise<boolean> {
+  if (permissions?.has(PermissionFlagsBits.ManageGuild)) return true;
+  if (!roles) return false;
+  const roleIds = Array.isArray(roles) ? roles : [...roles.cache.keys()];
+  return isPanelAdmin(await getGuildConfig(guildId), roleIds);
+}
+
+/** Nombre maximal de roles administrateurs du panneau (borne la taille de la liste affichee). */
+export const MAX_PANEL_ADMIN_ROLES = 25;
+
+/**
+ * Ajoute (`add`) ou retire un role des administrateurs du panneau. Renvoie `null` si rien ne change
+ * (deja present / absent) et `"full"` si la limite est atteinte. Lecture et ecriture dans une
+ * transaction serialisable : deux ajouts simultanes ne s'ecrasent pas.
+ */
+export async function updatePanelAdminRole(guildId: string, roleId: string, add: boolean): Promise<string[] | null | "full"> {
+  await ensureGuildConfig(guildId);
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const { panelAdminRoleIds } = await tx.guildConfig.findUniqueOrThrow({ where: { guildId }, select: { panelAdminRoleIds: true } });
+      if (panelAdminRoleIds.includes(roleId) === add) return null;
+      if (add && panelAdminRoleIds.length >= MAX_PANEL_ADMIN_ROLES) return "full" as const;
+      const next = add ? [...panelAdminRoleIds, roleId] : panelAdminRoleIds.filter((id) => id !== roleId);
+      await tx.guildConfig.update({ where: { guildId }, data: { panelAdminRoleIds: next } });
+      return next;
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+  );
+  await refresh(guildId);
+  return result;
+}
+
 /**
  * Definit le jobId (cote script FiveM, ou null pour le retirer) sur lequel porte le monitoring de cette guilde — les
  * logs d'autres entreprises passant par les memes salons webhook sont ignores.

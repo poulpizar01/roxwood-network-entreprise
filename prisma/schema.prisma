@@ -30,6 +30,9 @@ model GuildConfig {
   /// dans `absenceReviewChannelId`). Plusieurs roles possibles (ex: plusieurs paliers de
   /// management). Vide = personne configure, la commande `/absence` refuse les declarations.
   absenceApproverRoleIds        String[] @default([])
+  /// Roles autorises, en plus de la permission « Gerer le serveur », aux actions sensibles du
+  /// panneau (monitoring : jobId, role en service, salons, webhooks). Geres par `/config panel-role`.
+  panelAdminRoleIds             String[] @default([])
   /// Salon dedie ou sont postees les demandes d'absence pour validation staff — separe du
   /// salon panneau, meme logique que `recruitmentLogChannelId`. `null` = pas configure.
   absenceReviewChannelId        String?

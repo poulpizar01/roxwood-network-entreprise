@@ -63,3 +63,12 @@ test("packCatalogFields : champs <= 1024, au plus 4, « … et N autres » au-de
   assert.match(many[many.length - 1], /… et \d+ autre\(s\) article\(s\)\./);
   assert.ok(packCatalogFields(["y".repeat(5000)])[0].length <= 300);
 });
+
+test("isPanelAdmin : vrai seulement si un rôle du membre est désigné", async () => {
+  const { isPanelAdmin } = await import("../src/services/guildConfigService.js");
+  const config = { panelAdminRoleIds: ["r1", "r2"] } as Parameters<typeof isPanelAdmin>[0];
+  assert.equal(isPanelAdmin(config, ["x", "r2"]), true);
+  assert.equal(isPanelAdmin(config, ["x"]), false);
+  assert.equal(isPanelAdmin({ panelAdminRoleIds: [] } as Parameters<typeof isPanelAdmin>[0], ["r1"]), false);
+  assert.equal(isPanelAdmin(null, ["r1"]), false);
+});

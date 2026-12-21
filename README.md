@@ -78,8 +78,9 @@ Chaque message dédié (sauf le message racine) porte une réaction 🗑️ pos�
 ## Commandes slash restantes
 
 - `/config set-panel-channel <channel>` — salon du panneau d'administration (voir ci-dessus).
+- `/config panel-role-add <role>` / `panel-role-remove <role>` / `panel-role-list` — rôles autorisés, en plus de « Gérer le serveur », aux actions sensibles du panneau (voir ci-dessous). Seuls `panel-role-add` et `panel-role-remove` sont réservés à « Gérer le serveur » ; `set-panel-channel` et `panel-role-list` sont aussi ouverts aux rôles désignés. @everyone est refusé, 25 rôles au plus. `/config` et `/stats` restent masqués aux membres sans « Gérer le serveur » : pour qu'un rôle désigné les voie, l'ouvrir dans Paramètres du serveur → Intégrations → le bot.
 - `/absence` — déclare une absence (accessible à tout le monde, voir section Absences).
-- `/stats overview` — tickets ouverts/fermés, temps de réponse moyen. Réservé à la permission « Gérer le serveur », réponse éphémère.
+- `/stats overview` — tickets ouverts/fermés, temps de réponse moyen. Réservé à « Gérer le serveur » ou à un rôle désigné par `/config panel-role-add`, réponse éphémère.
 
 ## Recrutement
 
@@ -169,7 +170,7 @@ Sans ça, n'importe qui connaissant l'URL peut injecter de fausses données (pas
 
 **Le secret doit rester côté serveur du site uniquement** (variable d'environnement, jamais dans du code envoyé au navigateur, jamais commité sur un dépôt public) — sinon n'importe quel visiteur du site pourrait le récupérer et signer de fausses requêtes lui-même. En cas de doute sur une fuite, retirer l'abonnement puis en recréer un (nouveau secret, l'ancien devient inutile).
 
-Les actions sensibles du panneau "Monitoring" (jobId, rôle "en service", salons, webhooks sortants) exigent la permission Discord **"Gérer le serveur"**, en plus des permissions du salon panneau lui-même — contrairement au reste du panneau, qui ne s'appuie que sur la visibilité du salon.
+Les actions sensibles du panneau "Monitoring" (jobId, rôle "en service", salons, webhooks sortants) exigent la permission Discord **"Gérer le serveur"** ou un rôle désigné par `/config panel-role-add`, en plus des permissions du salon panneau lui-même — contrairement au reste du panneau, qui ne s'appuie que sur la visibilité du salon.
 
 ## Points d'extension
 

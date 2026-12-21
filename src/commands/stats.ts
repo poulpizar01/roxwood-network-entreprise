@@ -1,4 +1,5 @@
 import { EmbedBuilder, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { canAdministerPanel } from "../services/guildConfigService.js";
 import type { Command } from "./types.js";
 import { prisma } from "../db/prisma.js";
 
@@ -17,8 +18,8 @@ export const statsCommand: Command = {
   async execute(interaction) {
     if (!interaction.inGuild()) return;
     // Revérifié ici : un admin peut ouvrir /stats à un autre rôle dans Intégrations.
-    if (!interaction.memberPermissions.has(PermissionFlagsBits.ManageGuild)) {
-      await interaction.reply({ content: "Cette commande est réservée aux membres avec la permission « Gérer le serveur ».", ephemeral: true });
+    if (!(await canAdministerPanel(interaction.guildId, interaction.memberPermissions, interaction.member?.roles))) {
+      await interaction.reply({ content: "Cette commande est réservée aux membres avec la permission « Gérer le serveur » ou à un rôle désigné par /config panel-role-add.", ephemeral: true });
       return;
     }
 

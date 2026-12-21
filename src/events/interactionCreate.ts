@@ -89,6 +89,7 @@ import {
   clearShopBanner,
   getGuildConfig,
   isAbsenceApprover,
+  canAdministerPanel,
   isTicketManager,
   MAX_DB_INT,
   parseBoundedInt,
@@ -200,22 +201,23 @@ function staffDeniedMessage(interaction: { user: { id: string } }, openerId: str
 }
 
 /**
- * Verifie la permission Discord native "Gerer le serveur" (ManageGuild), comme le fait deja
- * `/config`. Contrairement aux autres boutons du panneau (qui ne s'appuient que sur la
- * visibilite du salon panneau cote permissions Discord), les actions les plus sensibles du
- * panneau "Monitoring" (jobId, role "en service", salons surveilles, webhooks sortants —
- * ces derniers determinent qui reçoit en direct les donnees de l'entreprise) ont ce filet de
- * securite supplementaire : une mauvaise configuration des permissions du salon panneau ne
+ * Droit d'administrer le panneau : permission Discord native "Gerer le serveur" (ManageGuild), comme
+ * `/config`, OU un des roles designes par `/config panel-role`. Contrairement aux autres boutons du
+ * panneau (qui ne s'appuient que sur la visibilite du salon panneau cote permissions Discord), les
+ * actions les plus sensibles du panneau "Monitoring" (jobId, role "en service", salons surveilles,
+ * webhooks sortants — ces derniers determinent qui reçoit en direct les donnees de l'entreprise) ont ce
+ * filet de securite supplementaire : une mauvaise configuration des permissions du salon panneau ne
  * suffit alors plus a elle seule a exposer ces reglages a n'importe qui.
  */
-function isGuildManager(interaction: MessageComponentInteraction | ModalSubmitInteraction): boolean {
-  return interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ?? false;
+async function isGuildManager(interaction: MessageComponentInteraction | ModalSubmitInteraction): Promise<boolean> {
+  if (!interaction.guildId) return false;
+  return canAdministerPanel(interaction.guildId, interaction.memberPermissions, interaction.member?.roles);
 }
 
 /** Libellé affiché des styles de champ (les valeurs SHORT/PARAGRAPH/QUANTITY restent celles de la base). */
 const FIELD_STYLE_LABELS: Record<string, string> = { SHORT: "texte court", PARAGRAPH: "texte long", QUANTITY: "quantité" };
 
-const NOT_GUILD_MANAGER_MESSAGE = "Vous n'avez pas les droits suffisants pour cette action : elle est réservée aux membres avec la permission \"Gérer le serveur\".";
+const NOT_GUILD_MANAGER_MESSAGE = "Vous n'avez pas les droits suffisants pour cette action : elle est réservée aux membres avec la permission \"Gérer le serveur\" ou à un rôle désigné par /config panel-role.";
 
 /** Message d'erreur commun aux champs numeriques entiers (voir `parseBoundedInt`). */
 function invalidIntegerMessage(label: string, max = MAX_DB_INT): string {
@@ -2265,7 +2267,7 @@ async function handleRecruitmentRemoveQuestionSelect(interaction: Interaction): 
 /** Clic sur "Définir l'entreprise (jobId)" : modal (texte libre, pas d'entite Discord a selectionner). */
 async function handlePanelMonitoringSetJobId(interaction: Interaction): Promise<void> {
   if (!interaction.isButton()) return;
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2284,7 +2286,7 @@ async function handlePanelMonitoringSetJobId(interaction: Interaction): Promise<
 async function handleMonitoringSetJobIdModal(interaction: Interaction): Promise<void> {
   if (!interaction.isModalSubmit() || !interaction.guildId || !interaction.channelId) return;
 
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2301,7 +2303,7 @@ async function handleMonitoringSetJobIdModal(interaction: Interaction): Promise<
 /** Clic sur "Retirer l'entreprise (jobId)" : retire directement. */
 async function handlePanelMonitoringClearJobId(interaction: Interaction): Promise<void> {
   if (!interaction.isButton() || !interaction.guildId || !interaction.channelId) return;
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2314,7 +2316,7 @@ async function handlePanelMonitoringClearJobId(interaction: Interaction): Promis
 /** Clic sur "Retirer le rôle en service" : retire directement. */
 async function handlePanelMonitoringClearOnDutyRole(interaction: Interaction): Promise<void> {
   if (!interaction.isButton() || !interaction.guildId || !interaction.channelId) return;
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2327,7 +2329,7 @@ async function handlePanelMonitoringClearOnDutyRole(interaction: Interaction): P
 /** Clic sur "Définir le rôle en service" : menu natif Discord (RoleSelectMenu). */
 async function handlePanelMonitoringSetOnDutyRole(interaction: Interaction): Promise<void> {
   if (!interaction.isButton()) return;
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2340,7 +2342,7 @@ async function handlePanelMonitoringSetOnDutyRole(interaction: Interaction): Pro
 async function handleMonitoringSetOnDutyRoleSelect(interaction: Interaction): Promise<void> {
   if (!interaction.isRoleSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2358,7 +2360,7 @@ async function handleMonitoringSetOnDutyRoleSelect(interaction: Interaction): Pr
 /** Clic sur "Salon <type>" : menu natif Discord pour choisir le salon webhook a surveiller. */
 async function handlePanelMonitoringSetChannel(interaction: Interaction, type: MonitoringLogType): Promise<void> {
   if (!interaction.isButton()) return;
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2378,7 +2380,7 @@ async function handlePanelMonitoringSetChannel(interaction: Interaction, type: M
 async function handleMonitoringSetChannelSelect(interaction: Interaction, type: MonitoringLogType): Promise<void> {
   if (!interaction.isChannelSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2395,7 +2397,7 @@ async function handleMonitoringSetChannelSelect(interaction: Interaction, type: 
 /** Clic sur "Retirer salon <type>" : retire directement, un seul salon possible par type. */
 async function handlePanelMonitoringClearChannel(interaction: Interaction, type: MonitoringLogType): Promise<void> {
   if (!interaction.isButton() || !interaction.guildId || !interaction.channelId) return;
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2416,7 +2418,7 @@ async function handlePanelMonitoringClearChannel(interaction: Interaction, type:
  */
 async function handlePanelMonitoringAddWebhook(interaction: Interaction): Promise<void> {
   if (!interaction.isButton()) return;
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2438,7 +2440,7 @@ async function handlePanelMonitoringAddWebhook(interaction: Interaction): Promis
 async function handleMonitoringAddWebhookType(interaction: Interaction): Promise<void> {
   if (!interaction.isStringSelectMenu()) return;
 
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2467,7 +2469,7 @@ async function handleMonitoringAddWebhookType(interaction: Interaction): Promise
 async function handleMonitoringAddWebhookModal(interaction: Interaction, eventType: string): Promise<void> {
   if (!interaction.isModalSubmit() || !interaction.guildId || !interaction.channelId) return;
 
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2499,7 +2501,7 @@ async function handleMonitoringAddWebhookModal(interaction: Interaction, eventTy
 /** Clic sur "Retirer un webhook" : menu natif des abonnements existants. */
 async function handlePanelMonitoringRemoveWebhook(interaction: Interaction): Promise<void> {
   if (!interaction.isButton() || !interaction.guildId) return;
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2521,7 +2523,7 @@ async function handlePanelMonitoringRemoveWebhook(interaction: Interaction): Pro
 async function handleMonitoringRemoveWebhookSelect(interaction: Interaction): Promise<void> {
   if (!interaction.isStringSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2536,7 +2538,7 @@ async function handleMonitoringRemoveWebhookSelect(interaction: Interaction): Pr
  */
 async function handlePanelMonitoringSyncSheet(interaction: Interaction): Promise<void> {
   if (!interaction.isButton() || !interaction.guildId) return;
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2571,7 +2573,7 @@ async function handlePanelMonitoringSyncSheet(interaction: Interaction): Promise
 async function handleMonitoringSyncSheetSelect(interaction: Interaction): Promise<void> {
   if (!interaction.isStringSelectMenu()) return;
 
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2596,7 +2598,7 @@ async function handleMonitoringSyncSheetSelect(interaction: Interaction): Promis
 async function handleMonitoringSyncSheetModal(interaction: Interaction, subscriptionId: string): Promise<void> {
   if (!interaction.isModalSubmit() || !interaction.guildId || !interaction.channelId) return;
 
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2623,7 +2625,7 @@ async function handleMonitoringSyncSheetModal(interaction: Interaction, subscrip
 /** Clic sur "Retirer une synchronisation" : menu natif des synchronisations existantes. */
 async function handlePanelMonitoringRemoveSync(interaction: Interaction): Promise<void> {
   if (!interaction.isButton() || !interaction.guildId) return;
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
@@ -2645,7 +2647,7 @@ async function handlePanelMonitoringRemoveSync(interaction: Interaction): Promis
 async function handleMonitoringRemoveSyncSelect(interaction: Interaction): Promise<void> {
   if (!interaction.isStringSelectMenu() || !interaction.guildId || !interaction.channelId) return;
 
-  if (!isGuildManager(interaction)) {
+  if (!(await isGuildManager(interaction))) {
     await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
     return;
   }
