@@ -1,0 +1,765 @@
+{
+ "note": "Logs de coffre et traduction attendue (format commun : src/services/coffreMouvement.ts du bot, docs/webhooks.md du modèle de site). FICHIER IDENTIQUE dans les deux dépôts : le modifier dans les deux. origine « reel » : phrase reçue du jeu, noms, identifiants, entreprise et numéros de série remplacés ; « derive » : variante écrite d’après un vrai log, à remplacer dès qu’un vrai arrive.",
+ "groupes": "Quand plusieurs objets bougent d’un coup, un seul message Discord porte plusieurs cadres (embeds), un par objet : le rang du cadre les distingue.",
+ "aConfirmer": [
+  "arme dans un coffre d’entreprise : série dans le texte ou dans itemUniqueId ?",
+  "coffre supplémentaire : aucune date visible dans les logs reçus ; si le cadre n’en porte pas, l’heure du message Discord fera foi"
+ ],
+ "logs": [
+  {
+   "cas": "entreprise, dépôt (« dépot » sans accent circonflexe)",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "dépot de 2x Bidon d'essence dans le coffre de l'entreprise (Entreprise A) (13705)",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "targetPosition": "-222.65, -827.34, 29.69",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "itemId": "weapon_petrolcan"
+    },
+    "horodatage": "2026-12-23T21:42:32.000Z"
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "entreprise",
+     "numero": "13705",
+     "position": "-222.65, -827.34, 29.69"
+    },
+    "objet": {
+     "nom": "Bidon d'essence",
+     "cle": "weapon_petrolcan",
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 2,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  },
+  {
+   "cas": "entreprise, retrait",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "a retiré 2x Menu poulet du coffre de l'entreprise (Entreprise A) (13705)",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "targetPosition": "-222.65, -827.34, 29.69",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "itemId": "chickenmenu"
+    },
+    "horodatage": "2026-12-23T21:45:49.000Z"
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "entreprise",
+     "numero": "13705",
+     "position": "-222.65, -827.34, 29.69"
+    },
+    "objet": {
+     "nom": "Menu poulet",
+     "cle": "chickenmenu",
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 2,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  },
+  {
+   "cas": "entreprise, retrait, deuxième coffre",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "a retiré 1x Kit de réparation du coffre de l'entreprise (Entreprise A) (13967)",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "targetPosition": "383.92, 7504.44, 3.58",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "itemId": "repairKit"
+    },
+    "horodatage": "2026-12-24T06:03:53.000Z"
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "entreprise",
+     "numero": "13967",
+     "position": "383.92, 7504.44, 3.58"
+    },
+    "objet": {
+     "nom": "Kit de réparation",
+     "cle": "repairKit",
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 1,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  },
+  {
+   "cas": "entreprise, retrait en nombre, troisième coffre de la même entreprise",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "a retiré 264x Carton du coffre de l'entreprise (Entreprise A) (13969)",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "targetPosition": "378.87, 7501.73, 3.57",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "itemId": "_carton"
+    },
+    "horodatage": "2026-12-24T01:00:02.000Z"
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "entreprise",
+     "numero": "13969",
+     "position": "378.87, 7501.73, 3.57"
+    },
+    "objet": {
+     "nom": "Carton",
+     "cle": "_carton",
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 264,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, dépôt",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Log Coffre Local 1",
+    "description": "Camille Durand a déposé 7x Bidon d'essence",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Bidon d'essence",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 7,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, retrait",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Log Coffre Local 1",
+    "description": "Camille Durand a retiré 7x Bidon d'essence",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Bidon d'essence",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 7,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, dépôt d'une arme, coffre au nom libre",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Réserve",
+    "description": "Camille Durand a déposé 1x SNS Pico (7KQ2MZ81XA)",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "SNS Pico",
+     "cle": null,
+     "serie": "7KQ2MZ81XA"
+    },
+    "sens": "entree",
+    "quantite": 1,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, retrait d'argent (montant à 7 chiffres)",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Réserve",
+    "description": "Camille Durand a retiré 2394464x Argent",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Argent",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 2394464,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, dépôt d'argent",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Réserve",
+    "description": "Camille Durand a déposé 2374864x Argent",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Argent",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 2374864,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "entreprise, dépôts groupés : un cadre par objet, ici une autre personne",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "dépot de 2x Parachute dans le coffre de l'entreprise (Entreprise A) (13705)",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "targetPosition": "-222.65, -827.34, 29.69",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000002",
+     "playerName": "joueur-1",
+     "playerCharacter": "Robin Petit",
+     "playerId": "5001",
+     "itemId": "gadget_parachute"
+    },
+    "horodatage": "2026-12-23T21:42:36.000Z"
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "entreprise",
+     "numero": "13705",
+     "position": "-222.65, -827.34, 29.69"
+    },
+    "objet": {
+     "nom": "Parachute",
+     "cle": "gadget_parachute",
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 2,
+    "auteur": {
+     "discordId": "900000000000000002",
+     "personnage": "Robin Petit"
+    }
+   }
+  },
+  {
+   "cas": "entreprise, dépôts groupés : dernier cadre",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "dépot de 2x Kit de réparation dans le coffre de l'entreprise (Entreprise A) (13705)",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "targetPosition": "-222.65, -827.34, 29.69",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "itemId": "repairKit"
+    },
+    "horodatage": "2026-12-23T21:42:37.000Z"
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "entreprise",
+     "numero": "13705",
+     "position": "-222.65, -827.34, 29.69"
+    },
+    "objet": {
+     "nom": "Kit de réparation",
+     "cle": "repairKit",
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 2,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, retraits groupés : un log par objet",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Log Coffre Local 1",
+    "description": "Camille Durand a retiré 12x Jeton du casino",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Jeton du casino",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 12,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, retraits groupés : même objet, autre quantité (1 sur 2)",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Log Coffre Local 1",
+    "description": "Camille Durand a retiré 2x Tenue de plongée",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Tenue de plongée",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 2,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, retraits groupés : même objet, autre quantité (2 sur 2)",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Log Coffre Local 1",
+    "description": "Camille Durand a retiré 1x Tenue de plongée",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Tenue de plongée",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 1,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, retrait d'une arme",
+   "origine": "derive",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Réserve",
+    "description": "Camille Durand a retiré 1x SNS Pico (7KQ2MZ81XA)",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "SNS Pico",
+     "cle": null,
+     "serie": "7KQ2MZ81XA"
+    },
+    "sens": "sortie",
+    "quantite": 1,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "entreprise, dépôt avec l'accent circonflexe",
+   "origine": "derive",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "dépôt de 2x Bidon d'essence dans le coffre de l'entreprise (Entreprise A) (13705)",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "targetPosition": "-222.65, -827.34, 29.69",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "itemId": "weapon_petrolcan"
+    },
+    "horodatage": "2026-12-23T21:42:32.000Z"
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "entreprise",
+     "numero": "13705",
+     "position": "-222.65, -827.34, 29.69"
+    },
+    "objet": {
+     "nom": "Bidon d'essence",
+     "cle": "weapon_petrolcan",
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 2,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  },
+  {
+   "cas": "entreprise, sans numéro : la position reste",
+   "origine": "derive",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "a retiré 2x Menu poulet du coffre de l'entreprise",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "targetPosition": "-222.65, -827.34, 29.69",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "itemId": "chickenmenu"
+    },
+    "horodatage": "2026-12-23T21:45:49.000Z"
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "entreprise",
+     "numero": null,
+     "position": "-222.65, -827.34, 29.69"
+    },
+    "objet": {
+     "nom": "Menu poulet",
+     "cle": "chickenmenu",
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 2,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, parenthèse qui n'est pas une série",
+   "origine": "derive",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Log Coffre Local 1",
+    "description": "Camille Durand a déposé 3x Bouteille (vide)",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Bouteille (vide)",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 3,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, message ordinaire sans cadre Discord",
+   "origine": "derive",
+   "salon": "supplementaire",
+   "message": {
+    "texte": "Log Coffre Local 1\nCamille Durand a déposé 7x Bidon d'essence",
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Bidon d'essence",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 7,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, phrase inconnue",
+   "origine": "derive",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Log Coffre Local 1",
+    "description": "Camille Durand a ouvert le coffre",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "inconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": null,
+    "sens": null,
+    "quantite": null,
+    "auteur": {
+     "discordId": null,
+     "personnage": null
+    }
+   }
+  },
+  {
+   "cas": "armurerie, retrait à l'unité",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "récuparation d'un(e) Pistolet en céramique",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "itemId": "weapon_ceramicpistol",
+     "itemUniqueId": "9XT4BN60RD"
+    },
+    "horodatage": "2026-12-23T18:04:00.000Z"
+   },
+   "attendu": {
+    "etat": "armurerie",
+    "coffre": null,
+    "objet": null,
+    "sens": null,
+    "quantite": null,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  },
+  {
+   "cas": "armurerie, retrait en nombre",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "Récupération de 160x Munition de pistolet",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "itemId": "ammo_pistol"
+    },
+    "horodatage": "2026-12-23T18:04:00.000Z"
+   },
+   "attendu": {
+    "etat": "armurerie",
+    "coffre": null,
+    "objet": null,
+    "sens": null,
+    "quantite": null,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  },
+  {
+   "cas": "armurerie, dépôt groupé",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "dépôt de l'équipement",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "armes": "1x Taser, 2x Matraque téléscopique"
+    },
+    "horodatage": "2026-12-23T18:04:00.000Z"
+   },
+   "attendu": {
+    "etat": "armurerie",
+    "coffre": null,
+    "objet": null,
+    "sens": null,
+    "quantite": null,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  }
+ ]
+}

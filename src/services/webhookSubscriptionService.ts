@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { prisma } from "../db/prisma.js";
+import { positionDepart } from "./coffreEnvoi.js";
 import type { WebhookEventType } from "./webhookDispatcher.js";
 
 /**
@@ -48,7 +49,7 @@ export function checkWebhookUrl(raw: string): string | null {
 export async function createSubscription(guildId: string, eventType: WebhookEventType, url: string, label?: string) {
   const secret = randomBytes(32).toString("hex");
   const subscription = await prisma.webhookSubscription.create({
-    data: { guildId, eventType, url, secret, label },
+    data: { guildId, eventType, url, secret, label, coffreCurseur: await positionDepart(prisma, guildId) },
   });
   return { subscription, secret };
 }

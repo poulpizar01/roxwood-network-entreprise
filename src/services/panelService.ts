@@ -8,6 +8,7 @@ import { listSubscriptions } from "./webhookSubscriptionService.js";
 import { describeSubscription } from "./webhookDispatcher.js";
 import { listSheetSyncs } from "./sheetSyncService.js";
 import { formatMoney, formatWeight } from "./orderService.js";
+import { etatEnvois, etatSalons } from "./coffreEtat.js";
 import { logger } from "../utils/logger.js";
 
 /**
@@ -449,7 +450,7 @@ export function joinLinesWithin(lines: string[], max = 1024): string {
  * webhooks pour l'ensemble du bot (choix explicite de l'utilisateur, plutot qu'un bouton
  * "Ajouter un webhook" disperse sur chaque panneau concerne).
  */
-export async function buildMonitoringPanelEmbed(guildId: string): Promise<EmbedBuilder> {
+export async function buildMonitoringPanelEmbed(client: Client, guildId: string): Promise<EmbedBuilder> {
   const config = await getGuildConfig(guildId);
   const subscriptions = await listSubscriptions(guildId);
   const sheetSyncs = await listSheetSyncs(guildId);
@@ -460,6 +461,12 @@ export async function buildMonitoringPanelEmbed(guildId: string): Promise<EmbedB
       return `${MONITORING_TYPE_LABELS[type]} : ${channel ? `<#${channel.channelId}>` : "Non configuré"}`;
     })
     .join("\n");
+
+  const coffreCommun = config?.monitoringChannels.find((c) => c.type === "SAFE");
+  const envois = await etatEnvois(guildId);
+  const extraSafesText = config?.extraSafeChannels.length
+    ? joinLinesWithin(await etatSalons(client, config.extraSafeChannels.map((c) => c.channelId)))
+    : "Aucun. Un salon par coffre, sans limite de nombre.";
 
   const webhooksText = subscriptions.length
     ? joinLinesWithin(subscriptions.map((s) => `\`${describeSubscription(s)}\` → ${s.url.slice(0, 60)} (${s.enabled ? "actif" : "inactif"})`))
@@ -472,6 +479,9 @@ export async function buildMonitoringPanelEmbed(guildId: string): Promise<EmbedB
       { name: "Entreprise (jobId)", value: config?.monitoringJobId?.trim() || "Non configuré", inline: true },
       { name: "Rôle \"en service\"", value: config?.onDutyRoleId ? `<@&${config.onDutyRoleId}>` : "Non configuré", inline: true },
       { name: "Salons surveillés", value: channelsText },
+      ...(coffreCommun ? [{ name: "Coffres d'entreprise", value: joinLinesWithin(await etatSalons(client, [coffreCommun.channelId])) }] : []),
+      { name: "Coffres supplémentaires", value: extraSafesText },
+      ...(envois.length > 0 ? [{ name: "Envoi des coffres aux sites", value: joinLinesWithin(envois) }] : []),
       { name: "Webhooks sortants", value: webhooksText }
     );
 
@@ -527,7 +537,12 @@ export function buildMonitoringPanelRows(
     new ButtonBuilder().setCustomId("panel:monitoring:remove-sync").setLabel("Retirer une synchronisation").setStyle(ButtonStyle.Danger)
   );
 
-  return [row1, row2, row3, row4];
+  const row5 = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId("panel:monitoring:add-extra-safe").setLabel("Ajouter un coffre supplémentaire").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("panel:monitoring:remove-extra-safe").setLabel("Retirer un coffre supplémentaire").setStyle(ButtonStyle.Danger)
+  );
+
+  return [row1, row2, row5, row3, row4];
 }
 
 /**
@@ -588,9 +603,40 @@ export async function refreshAbsencesPanelMessage(client: Client, guildId: strin
 export async function refreshMonitoringPanelMessage(client: Client, guildId: string, channelId: string): Promise<void> {
   const config = await getGuildConfig(guildId);
   await upsertPanelMessage(client, guildId, "MONITORING", channelId, {
-    embeds: [await buildMonitoringPanelEmbed(guildId)],
+    embeds: [await buildMonitoringPanelEmbed(client, guildId)],
     components: buildMonitoringPanelRows(config),
   });
+}
+
+/**
+ * Tient a jour l'etat affiche des coffres. Modifie seulement un message deja poste, et seulement s'il change :
+ * `upsertPanelMessage` en reposterait un a la moindre erreur passagere de Discord.
+ */
+async function actualiserEtatMonitoring(client: Client): Promise<void> {
+  const messages = await prisma.panelMessage.findMany({ where: { key: "MONITORING", enabled: true, messageId: { not: null } } });
+  for (const { guildId, messageId } of messages) {
+    try {
+      const config = await getGuildConfig(guildId);
+      if (!config?.panelChannelId || !messageId) continue;
+      if (config.extraSafeChannels.length === 0 && !config.monitoringChannels.some((c) => c.type === "SAFE")) continue;
+      const channel = await client.channels.fetch(config.panelChannelId);
+      if (!channel?.isTextBased() || channel.isDMBased()) continue;
+      const message = await channel.messages.fetch(messageId);
+      const embed = await buildMonitoringPanelEmbed(client, guildId);
+      const texte = (champs: { name: string; value: string }[] = []) => champs.map((c) => `${c.name}\n${c.value}`).join("\n");
+      if (texte(message.embeds[0]?.fields) === texte(embed.data.fields)) continue;
+      const pied = message.embeds[0]?.footer?.text;
+      if (pied) embed.setFooter({ text: pied });
+      await message.edit({ embeds: [embed] });
+    } catch (error) {
+      logger.warn(`Etat des coffres non actualise dans le panneau (guilde ${guildId})`, error);
+    }
+  }
+}
+
+/** A appeler une fois au demarrage du bot. */
+export function demarrerEtatMonitoring(client: Client): void {
+  setInterval(() => void actualiserEtatMonitoring(client).catch((error) => logger.error("Echec de l'actualisation du panneau Monitoring", error)), 5 * 60_000).unref();
 }
 
 const REFRESH_BY_KEY: Record<PanelMessageKey, (client: Client, guildId: string, channelId: string) => Promise<void>> = {
