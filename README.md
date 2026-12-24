@@ -39,6 +39,8 @@ Au démarrage du conteneur `bot`, `docker/entrypoint.sh` applique automatiquemen
 
 Pour mettre à jour après un push sur GitHub : sur le VPS, `git pull` puis `docker compose up -d --build`. Le bot s'arrête proprement sur `SIGTERM` (`docker stop` : fermeture de Discord et de la base, sortie forcée après 20 s).
 
+**Passage à la 1.2.0 (coffres)** : faire une sauvegarde juste avant (commande plus bas). Les coffres et mouvements déjà enregistrés sont gardés ; chaque coffre reçoit son numéro au premier log. La lecture des coffres part du dernier message présent au redémarrage : un log posté pendant cette seule coupure n'est pas relu. Revenir à la 1.1.0 demande de restaurer cette sauvegarde dans une base vide, avec l'ancien code : les logs reçus entre-temps sont perdus pour le bot.
+
 ### Migration en échec
 
 `entrypoint.sh` s'arrête (`set -e`) si `prisma migrate deploy` échoue, et `restart: unless-stopped` relance alors le conteneur en boucle. Pour le repérer : `docker compose ps` (état « Restarting ») puis `docker compose logs --tail 50 bot` (erreur `P3009` ou message de la migration fautive). Une fois la cause corrigée à la main en base, indiquer à Prisma l'état de la migration : `docker compose run --rm --entrypoint npx bot prisma migrate resolve --rolled-back <nom_de_la_migration>` (elle sera rejouée au prochain démarrage) ou `--applied <nom_de_la_migration>` (si son effet est déjà en base), puis `docker compose up -d`.

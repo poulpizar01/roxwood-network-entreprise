@@ -90,7 +90,7 @@
     <li><strong>Candidatures de recrutement</strong> : identifiant Discord du candidat, réponses au formulaire de candidature, statut du dossier. Pour les pièces jointes envoyées par le candidat, seules des métadonnées sont conservées en base (nom de fichier, URL) ; les images elles-mêmes sont hébergées sur un CDN externe en production — jamais stockées sur le disque du bot en production, cette modalité étant réservée à l'environnement de développement/test de l'opérateur.</li>
     <li><strong>Commandes de service client</strong> : identifiant du ticket, articles commandés, réponses aux champs personnalisés, statut de paiement/livraison — utilisés pour générer les factures.</li>
     <li><strong>Demandes d'absence</strong> : identifiant Discord du demandeur, dates, motif, statut de validation.</li>
-    <li><strong>Logs de monitoring interne</strong> (optionnel, si activé par le serveur) : événements relayés par un script tiers du jeu (prise de service, mouvements de coffre, ventes), associés à un identifiant Discord quand disponible. Chaque log est conservé avec l'ensemble de ses champs bruts (<code>rawFields</code>) ; les mouvements de coffre conservent le nom du joueur (<code>playerName</code>) dans un registre par coffre, sans limite de durée.</li>
+    <li><strong>Logs de monitoring interne</strong> (optionnel, si activé par le serveur) : événements relayés par un script tiers du jeu (prise de service, mouvements de coffre, ventes), associés à un identifiant Discord quand disponible. Chaque log est conservé avec l'ensemble de ses champs bruts (<code>rawFields</code>) ; les mouvements de coffre conservent le nom du joueur (<code>playerName</code>) dans un registre par coffre, sans limite de durée. Dans les salons de coffres, le texte d'un message de webhook sans cadre est lui aussi conservé.</li>
     <li><strong>File d'envoi des webhooks</strong> : lorsqu'un envoi échoue de façon transitoire, son contenu complet (<code>WebhookDeliveryAttempt.body</code>, qui peut contenir les données de la candidature, commande ou absence concernée) est gardé le temps des nouvelles tentatives (10 au maximum), puis supprimé.</li>
     <li><strong>Profil de la boutique</strong> : informations saisies par le staff pour les factures (RIB, téléphone, message de remerciement, bannière).</li>
   </ul>
@@ -105,7 +105,7 @@
 
   <h2>6. Durée de conservation et suppression</h2>
   <ul>
-    <li>Logs de monitoring (<code>MonitoringEvent</code>) : supprimés après 90 jours.</li>
+    <li>Logs de monitoring (<code>MonitoringEvent</code>) et journal des logs de coffre (<code>MonitoringSafeLog</code>) : supprimés après 90 jours. Un log de coffre qu'un site abonné n'a pas encore accepté est gardé jusqu'à son envoi.</li>
     <li>Pièces jointes de candidature : supprimées (fichier et ligne en base) 30 jours après la fermeture du ticket.</li>
     <li>Départ du bot : toutes les données du serveur sont supprimées 30 jours après le départ ; si le bot revient dans ce délai, tout est conservé.</li>
     <li>Réponses de candidature, commandes, demandes d'absence et registre des coffres : conservés sans limite de durée tant que le serveur utilise le bot (hors départ du bot, ci-dessus).</li>
