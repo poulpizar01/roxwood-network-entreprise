@@ -1,10 +1,8 @@
 {
  "note": "Logs de coffre et traduction attendue (format commun : src/services/coffreMouvement.ts du bot, docs/webhooks.md du modèle de site). FICHIER IDENTIQUE dans les deux dépôts : le modifier dans les deux. origine « reel » : phrase reçue du jeu, noms, identifiants, entreprise et numéros de série remplacés ; « derive » : variante écrite d’après un vrai log, à remplacer dès qu’un vrai arrive.",
  "aConfirmer": [
-  "dépôt et retrait d’argent",
-  "plusieurs objets dans un même log de coffre",
   "arme dans un coffre d’entreprise : série dans le texte ou dans itemUniqueId ?",
-  "coffre supplémentaire : cadre Discord ou message ordinaire, date présente ou non"
+  "coffre supplémentaire : cadre Discord ou message ordinaire ; aucune date dans les logs reçus, l’heure du message Discord fera foi"
  ],
  "logs": [
   {
@@ -248,6 +246,228 @@
      "serie": "7KQ2MZ81XA"
     },
     "sens": "entree",
+    "quantite": 1,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, retrait d'argent (montant à 7 chiffres)",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Réserve",
+    "description": "Camille Durand a retiré 2394464x Argent",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Argent",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 2394464,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, dépôt d'argent",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Réserve",
+    "description": "Camille Durand a déposé 2374864x Argent",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Argent",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 2374864,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "entreprise, dépôts groupés : un cadre par objet, ici une autre personne",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "dépot de 2x Parachute dans le coffre de l'entreprise (Entreprise A) (13705)",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "targetPosition": "-222.65, -827.34, 29.69",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000002",
+     "playerName": "joueur-1",
+     "playerCharacter": "Robin Petit",
+     "playerId": "5001",
+     "itemId": "gadget_parachute"
+    },
+    "horodatage": "2026-12-23T21:42:36.000Z"
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "entreprise",
+     "numero": "13705",
+     "position": "-222.65, -827.34, 29.69"
+    },
+    "objet": {
+     "nom": "Parachute",
+     "cle": "gadget_parachute",
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 2,
+    "auteur": {
+     "discordId": "900000000000000002",
+     "personnage": "Robin Petit"
+    }
+   }
+  },
+  {
+   "cas": "entreprise, dépôts groupés : dernier cadre",
+   "origine": "reel",
+   "salon": "entreprise",
+   "message": {
+    "titre": "Coffre",
+    "description": "dépot de 2x Kit de réparation dans le coffre de l'entreprise (Entreprise A) (13705)",
+    "champs": {
+     "position": "100.40, -200.12, 30.68",
+     "targetPosition": "-222.65, -827.34, 29.69",
+     "jobId": "1",
+     "jobName": "Entreprise A",
+     "playerNetId": "1001",
+     "playerDiscord": "900000000000000001",
+     "playerName": "joueur-1",
+     "playerCharacter": "Alex Martin",
+     "playerId": "5001",
+     "itemId": "repairKit"
+    },
+    "horodatage": "2026-12-23T21:42:37.000Z"
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "entreprise",
+     "numero": "13705",
+     "position": "-222.65, -827.34, 29.69"
+    },
+    "objet": {
+     "nom": "Kit de réparation",
+     "cle": "repairKit",
+     "serie": null
+    },
+    "sens": "entree",
+    "quantite": 2,
+    "auteur": {
+     "discordId": "900000000000000001",
+     "personnage": "Alex Martin"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, retraits groupés : un log par objet",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Log Coffre Local 1",
+    "description": "Camille Durand a retiré 12x Jeton du casino",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Jeton du casino",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 12,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, retraits groupés : même objet, autre quantité (1 sur 2)",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Log Coffre Local 1",
+    "description": "Camille Durand a retiré 2x Tenue de plongée",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Tenue de plongée",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "sortie",
+    "quantite": 2,
+    "auteur": {
+     "discordId": null,
+     "personnage": "Camille Durand"
+    }
+   }
+  },
+  {
+   "cas": "supplémentaire, retraits groupés : même objet, autre quantité (2 sur 2)",
+   "origine": "reel",
+   "salon": "supplementaire",
+   "message": {
+    "titre": "Log Coffre Local 1",
+    "description": "Camille Durand a retiré 1x Tenue de plongée",
+    "champs": {},
+    "horodatage": null
+   },
+   "attendu": {
+    "etat": "reconnu",
+    "coffre": {
+     "type": "supplementaire"
+    },
+    "objet": {
+     "nom": "Tenue de plongée",
+     "cle": null,
+     "serie": null
+    },
+    "sens": "sortie",
     "quantite": 1,
     "auteur": {
      "discordId": null,
