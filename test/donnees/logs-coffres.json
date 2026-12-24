@@ -1,8 +1,9 @@
 {
  "note": "Logs de coffre et traduction attendue (format commun : src/services/coffreMouvement.ts du bot, docs/webhooks.md du modèle de site). FICHIER IDENTIQUE dans les deux dépôts : le modifier dans les deux. origine « reel » : phrase reçue du jeu, noms, identifiants, entreprise et numéros de série remplacés ; « derive » : variante écrite d’après un vrai log, à remplacer dès qu’un vrai arrive.",
+ "groupes": "Quand plusieurs objets bougent d’un coup, un seul message Discord porte plusieurs cadres (embeds), un par objet : le rang du cadre les distingue.",
  "aConfirmer": [
   "arme dans un coffre d’entreprise : série dans le texte ou dans itemUniqueId ?",
-  "coffre supplémentaire : cadre Discord ou message ordinaire ; aucune date dans les logs reçus, l’heure du message Discord fera foi"
+  "coffre supplémentaire : aucune date visible dans les logs reçus ; si le cadre n’en porte pas, l’heure du message Discord fera foi"
  ],
  "logs": [
   {
