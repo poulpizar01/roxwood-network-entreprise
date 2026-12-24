@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { MouvementLu } from "../src/services/coffreMouvement.js";
+import { lireLogCoffre } from "../src/services/coffreLecture.js";
 
 type Log = { cas: string; origine: "reel" | "derive"; salon: "entreprise" | "supplementaire"; message: { texte?: string; description?: string; champs?: Record<string, string>; horodatage: string | null }; attendu: MouvementLu };
 const { logs } = JSON.parse(readFileSync(new URL("./donnees/logs-coffres.json", import.meta.url), "utf8")) as { logs: Log[] };
@@ -9,6 +10,7 @@ const { logs } = JSON.parse(readFileSync(new URL("./donnees/logs-coffres.json", 
 // Le jeu d'essai sert de reference au bot et au site : une traduction qui ne vient pas du log fausserait les deux.
 for (const { cas, salon, message, attendu: a } of logs) test(`log d'essai : ${cas}`, () => {
   const texte = message.description ?? message.texte ?? "", champs = message.champs ?? {};
+  assert.deepEqual(lireLogCoffre({ salon, texte, champs }), a);
   assert.ok(texte && ["reconnu", "inconnu", "armurerie"].includes(a.etat));
   assert.equal(a.coffre?.type, a.etat === "armurerie" ? undefined : salon);
   if (a.coffre?.type === "entreprise") {

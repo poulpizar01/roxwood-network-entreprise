@@ -15,8 +15,6 @@ export type RecruitmentParseResult =
   | { action: "fired" }
   | { action: "grade_change"; grade: string };
 
-export type SafeParseResult = { direction: "in" | "out"; quantity: number; itemLabel: string };
-
 export type InvoiceParseResult = { amount: number; taxPercent: number; payerName: string };
 
 export type SaleParseResult = {
@@ -28,10 +26,10 @@ export type SaleParseResult = {
 };
 
 /** Montant entier avec milliers eventuels ("1500", "1 500", "1,500", "1.500", espaces insecables compris). */
-const MONTANT = String.raw`(\d{1,3}(?:[ \u00a0\u202f,.]\d{3})+|\d+)`;
+export const MONTANT = String.raw`(\d{1,3}(?:[ \u00a0\u202f,.]\d{3})+|\d+)`;
 /** Pourcentage, eventuellement decimal ("7", "7.5", "7,5"). */
 const POURCENT = String.raw`(\d+(?:[.,]\d+)?)`;
-const montant = (texte: string) => Number(texte.replace(/\D/g, ""));
+export const montant = (texte: string) => Number(texte.replace(/\D/g, ""));
 
 /**
  * Un log de monitoring n'est accepte que s'il vient d'un webhook (les humains et les bots ne portent pas de
@@ -56,20 +54,6 @@ export function parseRecruitment(description: string): RecruitmentParseResult | 
 
   const gradeMatch = /^Modification du grade de .+:\s*(.+)$/.exec(description);
   if (gradeMatch) return { action: "grade_change", grade: gradeMatch[1].trim() };
-
-  return null;
-}
-
-/**
- * "a retiré {N}x {Item} du coffre de l'entreprise" (retrait) /
- * "dépôt de {N}x {Item} dans le coffre de l'entreprise" (depot).
- */
-export function parseSafe(description: string): SafeParseResult | null {
-  const withdrawMatch = /^a retiré (\d+)x (.+?) du coffre/.exec(description);
-  if (withdrawMatch) return { direction: "out", quantity: Number(withdrawMatch[1]), itemLabel: withdrawMatch[2] };
-
-  const depositMatch = /^dépôt de (\d+)x (.+?) dans le coffre/.exec(description);
-  if (depositMatch) return { direction: "in", quantity: Number(depositMatch[1]), itemLabel: depositMatch[2] };
 
   return null;
 }

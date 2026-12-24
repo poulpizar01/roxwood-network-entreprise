@@ -12,14 +12,13 @@ import type { Issue } from "./monitoringCursorCore.js";
 import {
   parseInvoice,
   parseRecruitment,
-  parseSafe,
   parseSale,
   parseShift,
   estMessageWebhook,
   type RecruitmentParseResult,
-  type SafeParseResult,
   type ShiftParseResult,
 } from "./monitoringParsers.js";
+import { parseSafe, type SafeParseResult } from "./coffreLecture.js";
 import { logger } from "../utils/logger.js";
 
 /**
