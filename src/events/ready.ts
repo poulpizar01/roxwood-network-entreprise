@@ -1,7 +1,7 @@
 import { REST, Routes, type Client } from "discord.js";
 import { env } from "../config/env.js";
 import { commands } from "../commands/index.js";
-import { refreshAllPanelsAcrossGuilds } from "../services/panelService.js";
+import { demarrerEtatMonitoring, refreshAllPanelsAcrossGuilds } from "../services/panelService.js";
 import { refreshAllRecruitmentStatusMessages } from "../services/recruitmentLogService.js";
 import { startSheetSyncPolling } from "../services/sheetSyncService.js";
 import { startWebhookRetryPolling } from "../services/webhookDispatcher.js";
@@ -64,6 +64,7 @@ export async function onReady(readyClient: Client<true>): Promise<void> {
   logger.info("Sondage des livraisons webhook a reessayer demarre");
 
   demarrerEnvoiCoffres();
+  demarrerEtatMonitoring(readyClient);
 
   // Apres le sondage des relances (un envoi qui echoue pendant le rattrapage y est mis en file)
   demarrerRattrapage(readyClient);

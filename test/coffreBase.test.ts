@@ -22,6 +22,7 @@ const config = await import("../src/services/guildConfigService.js");
 const { createSubscription, removeSubscription } = await import("../src/services/webhookSubscriptionService.js");
 const { envoyerCoffres } = await import("../src/services/coffreEnvoi.js");
 const { rattraperTousLesSalons } = await import("../src/services/monitoringReplayService.js");
+const { buildMonitoringPanelEmbed } = await import("../src/services/panelService.js");
 const { purgeOldSafeLogs } = await import("../src/services/retentionService.js");
 const { ingestMonitoringMessage, traiterMessageSuivi } = await import("../src/services/monitoringService.js");
 
@@ -318,5 +319,27 @@ test("purge du journal : jamais un log qu'un site n'a pas encore accepté", base
   assert.equal(site.recus.length, 1);
   await purgeOldSafeLogs();
   assert.equal(await prisma.monitoringSafeLog.count(), 0);
+  await site.fermer();
+});
+
+test("panneau : salon supprimé ou illisible en tête, logs en attente par site", base, async () => {
+  const site = await fauxSite();
+  const [supprime, illisible, bon] = ["900000000000000041", "900000000000000042", "900000000000000043"];
+  await config.addExtraSafeChannels(GUILDE, [bon, supprime, illisible], "1");
+  site.statut = 503;
+  await ingestMonitoringMessage(message(bon, [{ description: "Jean Test a déposé 3x Eau" }]));
+  await envoyerCoffres(GUILDE);
+  const salon = (ok: boolean) => ({ isDMBased: () => false, permissionsFor: () => ({ has: () => ok }) });
+  const discord = { user: {}, channels: { cache: new Map([[bon, salon(true)], [illisible, salon(false)], [COMMUN, salon(true)]]) } } as unknown as Client;
+  const champs = Object.fromEntries((await buildMonitoringPanelEmbed(discord, GUILDE)).data.fields!.map((c) => [c.name, c.value]));
+  const lignes = champs["Coffres supplémentaires"].split("\n");
+  assert.match(lignes.find((l) => l.includes(supprime))!, /salon supprimé/);
+  assert.match(lignes.find((l) => l.includes(illisible))!, /donnez au bot/);
+  assert.match(lignes.at(-1)!, new RegExp(`${bon}.*dernier log lu <t:\\d+:R>`));
+  assert.match(champs["Coffres d'entreprise"], /aucun log lu/);
+  assert.match(champs["Envoi des coffres aux sites"], /1 log\(s\) en attente/);
+  site.statut = 200;
+  await envoyerCoffres(GUILDE);
+  assert.match((await buildMonitoringPanelEmbed(discord, GUILDE)).data.fields!.find((c) => c.name.startsWith("Envoi"))!.value, /à jour/);
   await site.fermer();
 });
