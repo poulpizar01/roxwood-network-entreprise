@@ -11,9 +11,9 @@ datasource db {
 /// Configuration du bot pour un serveur Discord donne (une ligne par guilde, isolation
 /// multi-serveur : toutes les autres tables referencent `guildId` et sont filtrees dessus).
 model GuildConfig {
-  id                            String   @id @default(cuid())
+  id                            String    @id @default(cuid())
   /// Id de la guilde Discord, cle metier utilisee partout ailleurs dans le code (pas `id`).
-  guildId                       String   @unique
+  guildId                       String    @unique
   /// Date a laquelle le bot a quitte la guilde ; `null` tant qu'il y est. Purge des donnees 30 jours apres (guildPurgeService).
   leftAt                        DateTime?
   /// Salon dedie ou sont postes les recaps de candidature (avec boutons Statut/S'assigner),
@@ -22,17 +22,17 @@ model GuildConfig {
   recruitmentLogChannelId       String?
   /// Si `false`, les nouveaux tickets RECRUITMENT reçoivent un message "recrutements fermés"
   /// au lieu du bouton de formulaire. N'affecte pas les candidatures deja en cours.
-  recruitmentOpen               Boolean  @default(true)
+  recruitmentOpen               Boolean   @default(true)
   /// Salon designe pour heberger les messages permanents du panneau d'administration
   /// (voir PanelMessage). Un seul salon par guilde.
   panelChannelId                String?
   /// Roles autorises a accepter/refuser une demande d'absence (boutons du message de suivi
   /// dans `absenceReviewChannelId`). Plusieurs roles possibles (ex: plusieurs paliers de
   /// management). Vide = personne configure, la commande `/absence` refuse les declarations.
-  absenceApproverRoleIds        String[] @default([])
+  absenceApproverRoleIds        String[]  @default([])
   /// Roles autorises, en plus de la permission « Gerer le serveur », aux actions sensibles du
   /// panneau (monitoring : jobId, role en service, salons, webhooks). Geres par `/config panel-role`.
-  panelAdminRoleIds             String[] @default([])
+  panelAdminRoleIds             String[]  @default([])
   /// Salon dedie ou sont postees les demandes d'absence pour validation staff — separe du
   /// salon panneau, meme logique que `recruitmentLogChannelId`. `null` = pas configure.
   absenceReviewChannelId        String?
@@ -79,9 +79,9 @@ model GuildConfig {
   /// Dernier numero de facture attribue pour cette guilde (compteur sequentiel par entreprise,
   /// incremente atomiquement a chaque nouvelle facture — voir `orderService.setInvoiceNumber`).
   /// Le numero affiche est cet entier converti en chaine, sans prefixe ni lettre.
-  lastInvoiceNumber             Int      @default(0)
-  createdAt                     DateTime @default(now())
-  updatedAt                     DateTime @updatedAt
+  lastInvoiceNumber             Int       @default(0)
+  createdAt                     DateTime  @default(now())
+  updatedAt                     DateTime  @updatedAt
 
   tickets              Ticket[]
   webhooks             WebhookSubscription[]
@@ -155,26 +155,28 @@ model Ticket {
 /// Abonnement d'une URL externe (CRM, site...) a un type d'evenement de ticket. Point de
 /// branchement generique : voir `webhookDispatcher.ts` pour l'envoi (POST JSON signe HMAC).
 model WebhookSubscription {
-  id        String   @id @default(cuid())
-  guildId   String
+  id            String   @id @default(cuid())
+  guildId       String
   /// Type d'evenement declencheur (ex: "monitoring.duty", "absence.updated"). Les abonnements
   /// "personnalises" (voir `label`) utilisent tous la valeur fixe "custom" : jamais declenches
   /// par un evenement integre du bot, seulement envoyes automatiquement par une
   /// synchronisation de Google Sheet liee (voir `SheetSync`), donc pas besoin d'un type dedie par abonnement.
-  eventType String
+  eventType     String
   /// Libelle libre, utilise uniquement par les abonnements "custom" pour les distinguer entre
   /// eux (ex: "Ventes formation", "Villas") quand plusieurs pointent vers des recepteurs
   /// differents (ex: deux Google Sheets distincts) — c'est ce qui permet au staff de choisir
   /// lequel viser au moment d'envoyer des donnees. `null` pour les abonnements aux evenements
   /// integres du bot, ou leur `eventType` suffit deja a les identifier.
-  label     String?
-  url       String
+  label         String?
+  url           String
   /// Secret utilise pour signer le corps de la requete (header X-Signature-256).
-  secret    String
+  secret        String
   /// Reserve : aucune interface ne le passe a `false` aujourd'hui. Mis a `false` en base, il
   /// suspend les envois (le dispatcher ignore l'abonnement) sans le supprimer.
-  enabled   Boolean  @default(true)
-  createdAt DateTime @default(now())
+  enabled       Boolean  @default(true)
+  /// `monitoring.storage` : dernier log de coffre (`MonitoringSafeLog.id`) accepte par ce site.
+  coffreCurseur BigInt   @default(0)
+  createdAt     DateTime @default(now())
 
   guildConfig      GuildConfig              @relation(fields: [guildId], references: [guildId])
   sheetSync        SheetSync?
@@ -615,19 +617,42 @@ model MonitoringCursor {
   @@id([guildId, channelId])
 }
 
-/// Un coffre physique d'entreprise, identifie par la position stable du coffre lui-meme
-/// (`targetPosition` du log SAFE, pas `position` qui est celle du joueur au moment de
-/// l'action). Assomption a verifier en conditions reelles : le meme coffre physique emet-il
-/// toujours exactement la meme `targetPosition` ?
+/// Un coffre. D'entreprise : reconnu par son numero (fin du log), sinon par sa position (`targetPosition` du log, pas
+/// `position`, celle du joueur). Supplementaire : reconnu par son salon Discord.
 model MonitoringSafe {
-  id          String @id @default(cuid())
+  id          String  @id @default(cuid())
   guildId     String
-  positionKey String
+  positionKey String?
+  numero      String?
+  salonId     String? @unique
+  /// Dernier numero de suite attribue : +1 par log de ce coffre. Un trou cote site signale un mouvement non recu.
+  suite       Int     @default(0)
 
   guildConfig GuildConfig              @relation(fields: [guildId], references: [guildId])
   movements   MonitoringSafeMovement[]
 
   @@unique([guildId, positionKey])
+  @@unique([guildId, numero])
+}
+
+/// Journal des logs de coffre, dans l'ordre d'ecriture : un message et un rang n'y entrent qu'une fois. C'est la file
+/// d'envoi aux sites (chacun a sa position, `WebhookSubscription.coffreCurseur`, voir coffreEnvoi.ts).
+model MonitoringSafeLog {
+  id         BigInt   @id @default(autoincrement())
+  guildId    String
+  salonId    String
+  messageId  String
+  embedIndex Int
+  /// reconnu, inconnu ou armurerie (coffreMouvement.ts)
+  etat       String
+  /// Contenu envoye au site, hors `sentAt` et signature, refaits a chaque essai.
+  payload    Json
+  createdAt  DateTime @default(now())
+
+  @@unique([messageId, embedIndex])
+  @@index([guildId, id])
+  @@index([salonId, id])
+  @@index([createdAt])
 }
 
 /// Un mouvement (depot ou retrait) sur un coffre. Le stock courant = somme des `quantity`

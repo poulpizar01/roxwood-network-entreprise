@@ -5,6 +5,7 @@ import { refreshAllPanelsAcrossGuilds } from "../services/panelService.js";
 import { refreshAllRecruitmentStatusMessages } from "../services/recruitmentLogService.js";
 import { startSheetSyncPolling } from "../services/sheetSyncService.js";
 import { startWebhookRetryPolling } from "../services/webhookDispatcher.js";
+import { demarrerEnvoiCoffres } from "../services/coffreEnvoi.js";
 import { demarrerRattrapage } from "../services/monitoringReplayService.js";
 import { runRetentionJob, startRetentionPolling } from "../services/retentionService.js";
 import { startGuildPurgePolling, syncGuildsAtStartup } from "../services/guildPurgeService.js";
@@ -61,6 +62,8 @@ export async function onReady(readyClient: Client<true>): Promise<void> {
 
   startWebhookRetryPolling();
   logger.info("Sondage des livraisons webhook a reessayer demarre");
+
+  demarrerEnvoiCoffres();
 
   // Apres le sondage des relances (un envoi qui echoue pendant le rattrapage y est mis en file)
   demarrerRattrapage(readyClient);

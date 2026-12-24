@@ -5,7 +5,8 @@ import { getGuildConfig } from "./guildConfigService.js";
 import { findLatestRecruitmentTicketByOpener } from "./ticketService.js";
 import { getApplicationSummary, setStatus as setApplicationStatus } from "./recruitmentService.js";
 import { applyRecruitmentAcceptance, refreshRecruitmentLogMessage } from "./recruitmentLogService.js";
-import { getItemStock, recordSafeMovement } from "./monitoringSafeService.js";
+import { enregistrerLogCoffre } from "./monitoringSafeService.js";
+import { envoyerCoffres } from "./coffreEnvoi.js";
 import { dispatchWebhook, type WebhookEventType } from "./webhookDispatcher.js";
 import { TYPES_SUIVIS, filesSalons, suivreMessage } from "./monitoringCursorService.js";
 import type { Issue } from "./monitoringCursorCore.js";
@@ -18,7 +19,7 @@ import {
   type RecruitmentParseResult,
   type ShiftParseResult,
 } from "./monitoringParsers.js";
-import { parseSafe, type SafeParseResult } from "./coffreLecture.js";
+import { lireLogCoffre } from "./coffreLecture.js";
 import { logger } from "../utils/logger.js";
 
 /**
@@ -69,7 +70,7 @@ export async function ingestMonitoringMessage(message: Message<true>): Promise<b
     const cible = await trouverCible(message);
     if (!cible) return false;
 
-    if (message.embeds.length === 0) return false;
+    if (message.embeds.length === 0 && (cible.type !== "SAFE" || !estMessageWebhook(message))) return false;
     if (!estMessageWebhook(message)) {
       logger.warn(`Log de monitoring ignore : message ${message.id} non posté par un webhook (salon ${message.channelId})`);
       return false;
@@ -96,8 +97,8 @@ export async function ingestMonitoringMessage(message: Message<true>): Promise<b
 export async function traiterMessageSuivi(message: Message<true>, rejeu: boolean): Promise<Issue> {
   const cible = await trouverCible(message);
   if (!cible) return "echec"; // configuration retiree pendant le rattrapage : on ne sait pas, le curseur ne bouge pas
-  if (message.embeds.length === 0) return "ignore";
   if (!estMessageWebhook(message)) return "ignore";
+  if (message.embeds.length === 0 && cible.type !== "SAFE") return "ignore";
   return traiterEmbeds(message, cible, rejeu);
 }
 
@@ -105,7 +106,9 @@ export async function traiterMessageSuivi(message: Message<true>, rejeu: boolean
  * Traite tous les embeds d'un message. Sort : "ignore" si aucun n'est du bon metier, "echec" si un envoi n'a pas
  * ete acquitte par le site (une exception, elle, remonte a l'appelant), sinon "ok".
  */
-async function traiterEmbeds(message: Message<true>, { config, type, supplementaire }: Cible, rejeu: boolean): Promise<Issue> {
+async function traiterEmbeds(message: Message<true>, cible: Cible, rejeu: boolean): Promise<Issue> {
+  const { config, type } = cible;
+  if (type === "SAFE") return traiterCoffres(message, cible, rejeu);
   let envoye = false;
   let nonAcquitte = false;
 
@@ -123,14 +126,14 @@ async function traiterEmbeds(message: Message<true>, { config, type, supplementa
     // retard de plusieurs minutes apres une panne reseau (le webhook est retente jusqu'a 30 min plus tard).
     if (embed.timestamp) fields.logTimestamp = embed.timestamp;
 
-    if (!supplementaire && fields.jobId !== config.monitoringJobId) continue;
+    if (fields.jobId !== config.monitoringJobId) continue;
 
     if (rejeu && !embed.timestamp) {
       logger.warn(`Rattrapage : embed sans horodatage ignore (message ${message.id}) — le site ne pourrait pas le dedoublonner`);
       continue;
     }
 
-    const parsed = supplementaire ? parseSafe(description, "supplementaire") : parseByType(type, description);
+    const parsed = parseByType(type, description);
     if (!parsed) {
       logger.warn(`Log de monitoring ${type} non reconnu (guilde ${message.guildId}) : "${description}"`);
     }
@@ -167,14 +170,64 @@ async function traiterEmbeds(message: Message<true>, { config, type, supplementa
   return nonAcquitte ? "echec" : envoye ? "ok" : "ignore";
 }
 
-function parseByType(type: MonitoringLogType, description: string) {
+/** Postgres refuse ce caractere : un seul bloquerait la lecture du salon. */
+const sansNul = (texte: string) => texte.replaceAll("\0", "");
+
+/** Un log d'armurerie plus vieux n'est pas envoye au rattrapage : son site le daterait mal. */
+const ARMURERIE_AGE_MAX_MS = 3 * 24 * 3600 * 1000;
+
+/**
+ * Logs de coffre : chaque cadre du message (ou son texte, s'il n'a pas de cadre) entre une seule fois au journal, puis
+ * l'envoi aux sites se fait a part (coffreEnvoi.ts) : un site en panne ne retient jamais la lecture. Une exception
+ * (base indisponible) remonte : le message n'est pas pris en compte.
+ */
+async function traiterCoffres(message: Message<true>, { config, supplementaire }: Cible, rejeu: boolean): Promise<Issue> {
+  const salon = supplementaire ? "supplementaire" : "entreprise";
+  const cadres = message.embeds.length > 0 ? message.embeds : [{ description: message.content, title: null, fields: [], timestamp: null }];
+  let nouveau = false;
+
+  for (const [embedIndex, cadre] of cadres.entries()) {
+    const description = sansNul(cadre.description || cadre.title || "");
+    const champs: Record<string, string> = Object.fromEntries(cadre.fields.map((f) => [sansNul(f.name), sansNul(f.value)]));
+    if (cadre.timestamp) champs.logTimestamp = cadre.timestamp;
+    const { jobId } = champs;
+    if (!supplementaire && jobId !== undefined && jobId !== config.monitoringJobId) continue; // autre entreprise
+
+    let lu = lireLogCoffre({ salon, texte: description, champs });
+    if (!supplementaire && jobId === undefined) {
+      if (lu.etat === "armurerie") continue;
+      lu = { ...lu, etat: "inconnu", objet: null, sens: null, quantite: null }; // entreprise non prouvee : a montrer, pas a compter
+    }
+    if (lu.etat === "inconnu") logger.warn(`Log de coffre non reconnu (salon ${message.channelId}, message ${message.id}) : "${description}"`);
+
+    const heureLog = cadre.timestamp ? new Date(cadre.timestamp) : null;
+    const datee = heureLog !== null && !Number.isNaN(heureLog.getTime());
+    const payload = await enregistrerLogCoffre({
+      guildId: message.guildId, salonId: message.channelId, messageId: message.id, embedIndex, lu, champs, description,
+      date: (datee ? heureLog : message.createdAt).toISOString(), dateSource: datee ? "log" : "message",
+    });
+    if (!payload) continue; // deja pris en compte
+    nouveau = true;
+
+    if (lu.etat === "armurerie") {
+      if (rejeu && (!datee || Date.now() - message.createdTimestamp > ARMURERIE_AGE_MAX_MS)) {
+        logger.warn(`Rattrapage : log d'armurerie sans heure ou trop ancien non envoye (message ${message.id})`);
+        continue;
+      }
+      await dispatchWebhook(message.guildId, "monitoring.storage", payload);
+    }
+  }
+
+  if (nouveau) void envoyerCoffres(message.guildId);
+  return nouveau ? "ok" : "ignore";
+}
+
+function parseByType(type: Exclude<MonitoringLogType, "SAFE">, description: string) {
   switch (type) {
     case "SHIFT":
       return parseShift(description);
     case "RECRUITMENT":
       return parseRecruitment(description);
-    case "SAFE":
-      return parseSafe(description);
     case "INVOICE":
       return parseInvoice(description);
     case "SALE":
@@ -224,18 +277,6 @@ async function applySideEffect(
     await refreshRecruitmentLogMessage(message.client, ticket.id);
     await applyRecruitmentAcceptance(message.client, ticket.id);
     return;
-  }
-
-  if (type === "SAFE") {
-    const safe = parsed as SafeParseResult;
-    if (!fields.targetPosition || !fields.itemId) return;
-    const signedQuantity = safe.direction === "in" ? safe.quantity : -safe.quantity;
-    const movement = await recordSafeMovement(message.guildId, fields.targetPosition, fields.itemId, signedQuantity, {
-      discordId: fields.playerDiscord,
-      name: fields.playerName,
-    });
-    const stockAfter = await getItemStock(movement.safeId, fields.itemId);
-    return { stockAfter };
   }
 
   return undefined;

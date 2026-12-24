@@ -74,6 +74,7 @@ async function purgeGuild(guildId: string, cutoff: Date): Promise<boolean> {
     prisma.monitoringExtraSafeChannel.deleteMany({ where: { guildId } }),
     prisma.monitoringEvent.deleteMany({ where: { guildId } }),
     prisma.monitoringSafe.deleteMany({ where: { guildId } }),
+    prisma.monitoringSafeLog.deleteMany({ where: { guildId } }),
     prisma.monitoringCursor.deleteMany({ where: { guildId } }),
     prisma.ticketCategoryConfig.deleteMany({ where: { guildId } }),
     // Condition de date : si le bot est revenu entre-temps, rien n'est supprime

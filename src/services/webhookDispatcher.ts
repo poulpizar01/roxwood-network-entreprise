@@ -83,7 +83,7 @@ function nextAttemptDelayMs(attempts: number): number {
   return minutes * 60 * 1000;
 }
 
-type DeliveryResult = { ok: true } | { ok: false; retryable: boolean; error: string; status?: number };
+export type DeliveryResult = { ok: true } | { ok: false; retryable: boolean; error: string; status?: number };
 
 /**
  * Signe et tente un unique POST JSON vers un abonnement — ne lance jamais d'exception, le
@@ -92,7 +92,7 @@ type DeliveryResult = { ok: true } | { ok: false; retryable: boolean; error: str
  * (401, 404...) signale un probleme de configuration qui redonnera la meme erreur a chaque
  * essai — inutile de s'acharner dessus pendant des heures.
  */
-async function attemptDelivery(sub: { id: string; url: string; secret: string }, body: string, eventType: string): Promise<DeliveryResult> {
+export async function attemptDelivery(sub: { id: string; url: string; secret: string }, body: string, eventType: string): Promise<DeliveryResult> {
   try {
     const response = await fetch(sub.url, {
       method: "POST",
@@ -168,7 +168,7 @@ const cleEnvoi = (subscriptionId: string, eventType: string, objectId: string) =
 
 /** Envois et passes de relance en cours : l'arret du bot les attend (voir `arreterWebhooks`). */
 const enVol = new Set<Promise<unknown>>();
-function suivre<T>(promesse: Promise<T>): Promise<T> {
+export function suivre<T>(promesse: Promise<T>): Promise<T> {
   enVol.add(promesse);
   const retirer = () => void enVol.delete(promesse);
   promesse.then(retirer, retirer);

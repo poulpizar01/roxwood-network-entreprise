@@ -31,7 +31,6 @@ test("vente : formats actuels et nouveaux", () => {
 });
 
 import { parseRecruitment, parseShift } from "../src/services/monitoringParsers.js";
-import { parseSafe } from "../src/services/coffreLecture.js";
 
 test("service : prise et fin, reste refusé", () => {
   assert.deepEqual(parseShift("prise de service (Oil RoxWood)"), { direction: "in" });
@@ -44,11 +43,4 @@ test("recrutement : embauche, renvoi, changement de grade", () => {
   assert.deepEqual(parseRecruitment("X a été renvoyé de l'entreprise Y"), { action: "fired" });
   assert.deepEqual(parseRecruitment("Modification du grade de X: Chef"), { action: "grade_change", grade: "Chef" });
   assert.equal(parseRecruitment("rien"), null);
-});
-
-test("coffre : dépôt et retrait, reste refusé", () => {
-  assert.deepEqual(parseSafe("a retiré 5x Pétrole du coffre de l'entreprise"), { direction: "out", quantity: 5, itemLabel: "Pétrole" });
-  assert.deepEqual(parseSafe("dépôt de 2x Bois dans le coffre de l'entreprise"), { direction: "in", quantity: 2, itemLabel: "Bois" });
-  assert.deepEqual(parseSafe("dépot de 2x Bois dans le coffre de l'entreprise (Entreprise A) (13705)"), { direction: "in", quantity: 2, itemLabel: "Bois" });
-  assert.equal(parseSafe("a retiré x du coffre"), null);
 });
