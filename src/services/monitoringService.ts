@@ -77,7 +77,7 @@ export async function ingestMonitoringMessage(message: Message<true>): Promise<b
     }
 
     if (TYPES_SUIVIS.has(cible.type)) {
-      await suivreMessage(message.guildId, message.channelId, message.id, () => traiterEmbeds(message, cible, false));
+      await suivreMessage(message.guildId, message.channelId, message.id, () => traiterEmbeds(message, cible, false), cible.type === "SAFE");
     } else {
       // Meme file par salon pour tous les types : fin/prise de service et mouvements de coffre gardent leur ordre.
       await filesSalons.enfiler(message.channelId, () => traiterEmbeds(message, cible, false));
@@ -176,9 +176,6 @@ async function traiterEmbeds(message: Message<true>, cible: Cible, rejeu: boolea
 /** Postgres refuse ce caractere : un seul bloquerait la lecture du salon. */
 const sansNul = (texte: string) => texte.replaceAll("\0", "");
 
-/** Un log d'armurerie plus vieux n'est pas envoye au rattrapage : son site le daterait mal. */
-const ARMURERIE_AGE_MAX_MS = 3 * 24 * 3600 * 1000;
-
 /**
  * Logs de coffre : chaque cadre du message (ou son texte, s'il n'a pas de cadre) entre une seule fois au journal, puis
  * l'envoi aux sites se fait a part (coffreEnvoi.ts) : un site en panne ne retient jamais la lecture. Une exception
@@ -197,6 +194,8 @@ async function traiterCoffres(message: Message<true>, { config, supplementaire }
     if (!supplementaire && jobId !== undefined && jobId !== config.monitoringJobId) continue; // autre entreprise
 
     let lu = lireLogCoffre({ salon, texte: description, champs });
+    // l'armurerie part a la reception en direct, jamais a la relecture : ni note ici, sinon le direct la croirait deja envoyee
+    if (rejeu && lu.etat === "armurerie") continue;
     if (!supplementaire && jobId === undefined) {
       if (lu.etat === "armurerie") continue;
       lu = { ...lu, etat: "inconnu", objet: null, sens: null, quantite: null }; // entreprise non prouvee : a montrer, pas a compter
@@ -213,10 +212,6 @@ async function traiterCoffres(message: Message<true>, { config, supplementaire }
     nouveau = true;
 
     if (lu.etat === "armurerie") {
-      if (rejeu && (!datee || Date.now() - message.createdTimestamp > ARMURERIE_AGE_MAX_MS)) {
-        logger.warn(`Rattrapage : log d'armurerie sans heure ou trop ancien non envoye (message ${message.id})`);
-        continue;
-      }
       await dispatchWebhook(message.guildId, "monitoring.storage", payload);
     }
   }

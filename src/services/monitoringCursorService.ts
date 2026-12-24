@@ -59,11 +59,13 @@ export async function persisterCurseur(guildId: string, channelId: string, id: b
  * Traite UN message en direct d'un salon suivi, dans la file du salon : saute ce que le curseur couvre deja
  * (rattrapage et direct peuvent voir le meme), traite, puis seulement ensuite avance le curseur.
  * Une exception du traitement vaut « echec » : le curseur ne bouge pas.
+ * `memeCouvert` (coffres) : traite aussi un message deja relu. Le journal ecarte ce qu'il a deja, et la relecture
+ * laisse l'armurerie au direct.
  */
-export function suivreMessage(guildId: string, channelId: string, messageId: string, traiter: () => Promise<Issue>): Promise<void> {
+export function suivreMessage(guildId: string, channelId: string, messageId: string, traiter: () => Promise<Issue>, memeCouvert = false): Promise<void> {
   return filesSalons.enfiler(channelId, async () => {
     const suivi = await suiviDuSalon(guildId, channelId);
-    if (suivi.dejaCouvert(messageId)) return;
+    if (!memeCouvert && suivi.dejaCouvert(messageId)) return;
 
     let issue: Issue;
     try {

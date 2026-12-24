@@ -214,7 +214,7 @@ test("logs inconnus : transmis et marqués ; une autre entreprise est ignorée",
   await site.fermer();
 });
 
-test("armurerie : mêmes champs, corps figé en cas de panne, jamais renvoyée au rattrapage sans heure", base, async () => {
+test("armurerie : mêmes champs, corps figé en cas de panne, laissée au direct par la relecture", base, async () => {
   const site = await fauxSite();
   const champs = { jobId: JOB, playerDiscord: "900000000000000077", playerName: "Jean", armes: "1x Pistolet" };
   const cadre = { description: "dépôt de l'équipement", champs };
@@ -222,7 +222,7 @@ test("armurerie : mêmes champs, corps figé en cas de panne, jamais renvoyée a
   await ingestMonitoringMessage(m);
   await ingestMonitoringMessage(m);
   await traiterMessageSuivi(m, true);
-  await traiterMessageSuivi(message(COMMUN, [cadre]), true); // sans heure, vu seulement au rattrapage
+  await traiterMessageSuivi(message(COMMUN, [cadre]), true); // vu seulement a la relecture : jamais envoye
   await envoyerCoffres(GUILDE);
   assert.equal(site.recus.length, 1);
   const { mouvement, ...brut } = site.recus[0].payload;
@@ -230,8 +230,18 @@ test("armurerie : mêmes champs, corps figé en cas de panne, jamais renvoyée a
   assert.equal(mouvement.etat, "armurerie");
 
   const recent = { createdAt: new Date(), createdTimestamp: Date.now() };
-  await traiterMessageSuivi(message(COMMUN, [{ ...cadre, timestamp: new Date().toISOString() }], recent), true);
-  assert.equal(site.recus.length, 2);
+  // relu juste avant d'arriver en direct, curseur deja au-dela : le direct l'envoie quand meme, une seule fois
+  await config.setMonitoringChannel(GUILDE, "SAFE", COMMUN, "1");
+  for (const timestamp of [null, new Date().toISOString()]) {
+    const croise = message(COMMUN, [{ ...cadre, timestamp }], recent);
+    const avant = site.recus.length;
+    await rattraperTousLesSalons(fauxDiscord({ [COMMUN]: [croise] }));
+    assert.equal(await curseur(COMMUN), BigInt(croise.id));
+    assert.equal(site.recus.length, avant);
+    await ingestMonitoringMessage(croise);
+    await ingestMonitoringMessage(croise);
+    assert.equal(site.recus.length, avant + 1);
+  }
 
   site.statut = 503;
   await ingestMonitoringMessage(message(COMMUN, [cadre]));
