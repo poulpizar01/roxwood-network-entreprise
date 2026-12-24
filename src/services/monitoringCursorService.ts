@@ -4,15 +4,16 @@ import { logger } from "../utils/logger.js";
 import { AttenteRattrapage, FileParCle, SuiviSalon, type Issue } from "./monitoringCursorCore.js";
 
 /**
- * Curseur de rattrapage des salons de monitoring dont les messages DOIVENT arriver au site : ventes et factures.
- * Les autres types (service, coffre, recrutement) n'en ont pas : leurs effets de bord (role « en service »,
- * registre du coffre) ne se rejouent pas sans risque.
+ * Curseur de rattrapage des salons de monitoring dont les messages DOIVENT arriver au site : ventes, factures, coffres.
+ * Les autres types (service, recrutement) n'en ont pas : leurs effets de bord (role « en service ») ne se rejouent
+ * pas sans risque.
  *
- * Invariant : le curseur n'est ecrit qu'APRES l'acquittement du site (voir monitoringCursorCore.ts). Le coeur
+ * Invariant : le curseur n'est ecrit qu'APRES l'acquittement du site (coffres : apres l'ecriture au journal, dont
+ * l'envoi se charge ensuite, voir coffreEnvoi.ts) (voir monitoringCursorCore.ts). Le coeur
  * pur (ordre, avancement, echecs) est teste a part ; ce fichier ne fait que la base et la memoire.
  */
 
-export const TYPES_SUIVIS: ReadonlySet<MonitoringLogType> = new Set<MonitoringLogType>(["SALE", "INVOICE"]);
+export const TYPES_SUIVIS: ReadonlySet<MonitoringLogType> = new Set<MonitoringLogType>(["SALE", "INVOICE", "SAFE"]);
 
 /** Une file par salon : messages en direct et rattrapage y passent tous, donc dans l'ordre et un a la fois. */
 export const filesSalons = new FileParCle();
@@ -100,10 +101,11 @@ export async function supprimerCurseur(guildId: string, channelId: string): Prom
   await prisma.monitoringCursor.deleteMany({ where: { guildId, channelId } });
 }
 
-/** Supprime les curseurs dont le salon n'est plus configure comme salon de ventes ou de factures. */
+/** Supprime les curseurs dont le salon n'est plus configure comme salon suivi. */
 export async function purgerCurseursOrphelins(salons: { guildId: string; channelId: string }[]): Promise<number> {
   const valides = new Set(salons.map((s) => `${s.guildId}:${s.channelId}`));
-  const lignes = await prisma.monitoringCursor.findMany();
+  // une heure de marge : le curseur d'un salon qu'on ajoute est ecrit juste avant le salon
+  const lignes = await prisma.monitoringCursor.findMany({ where: { updatedAt: { lt: new Date(Date.now() - 3600_000) } } });
   let supprimes = 0;
   for (const ligne of lignes) {
     if (valides.has(`${ligne.guildId}:${ligne.channelId}`)) continue;

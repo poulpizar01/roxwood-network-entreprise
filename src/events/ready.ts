@@ -67,7 +67,7 @@ export async function onReady(readyClient: Client<true>): Promise<void> {
 
   // Apres le sondage des relances (un envoi qui echoue pendant le rattrapage y est mis en file)
   demarrerRattrapage(readyClient);
-  logger.info("Rattrapage des salons de ventes et de factures lance");
+  logger.info("Rattrapage des salons de ventes, de factures et de coffres lance");
 
   runRetentionJob().catch((error) => logger.error("Echec de la premiere purge de retention au demarrage", error));
   startRetentionPolling();

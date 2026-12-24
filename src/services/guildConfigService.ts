@@ -10,7 +10,7 @@ import {
 import { PermissionFlagsBits } from "discord.js";
 import { prisma } from "../db/prisma.js";
 import { deleteStoredImage, storeImage } from "../utils/imageAttachment.js";
-import { supprimerCurseur } from "./monitoringCursorService.js";
+import { persisterCurseur, supprimerCurseur } from "./monitoringCursorService.js";
 
 /**
  * Ce service centralise la lecture/ecriture de la configuration par serveur (`GuildConfig`)
@@ -353,12 +353,15 @@ export async function setOnDutyRole(guildId: string, roleId: string | null): Pro
 export async function setMonitoringChannel(
   guildId: string,
   type: MonitoringLogType,
-  channelId: string
+  channelId: string,
+  depuis: string
 ): Promise<GuildConfigWithCategories> {
   await ensureGuildConfig(guildId);
   // salon change : l'ancien curseur ne vaut plus rien pour le nouveau
   const avant = await prisma.monitoringChannelConfig.findUnique({ where: { guildId_type: { guildId, type } } });
   if (avant && avant.channelId !== channelId) await supprimerCurseur(guildId, avant.channelId);
+  // coffre : point de depart pose tout de suite (`depuis`, identifiant Discord de l'action), voir addExtraSafeChannels
+  if (type === "SAFE" && avant?.channelId !== channelId) await persisterCurseur(guildId, channelId, BigInt(depuis));
   await prisma.monitoringChannelConfig.upsert({
     where: { guildId_type: { guildId, type } },
     create: { guildId, type, channelId },
@@ -367,9 +370,16 @@ export async function setMonitoringChannel(
   return refresh(guildId);
 }
 
-/** Ajoute des coffres supplementaires (un salon par coffre) ; un salon deja ajoute est laisse tel quel. */
-export async function addExtraSafeChannels(guildId: string, channelIds: string[]): Promise<GuildConfigWithCategories> {
+/**
+ * Ajoute des coffres supplementaires (un salon par coffre) ; un salon deja ajoute est laisse tel quel.
+ * `depuis` : identifiant Discord de l'action. Rien d'anterieur n'est lu, tout ce qui suit l'est, bot eteint compris.
+ */
+export async function addExtraSafeChannels(guildId: string, channelIds: string[], depuis: string): Promise<GuildConfigWithCategories> {
   await ensureGuildConfig(guildId);
+  // le curseur d'abord : un salon enregistre sans lui perdrait les messages d'une coupure immediate
+  for (const channelId of channelIds) {
+    if (!(await prisma.monitoringExtraSafeChannel.findUnique({ where: { channelId } }))) await persisterCurseur(guildId, channelId, BigInt(depuis));
+  }
   await prisma.monitoringExtraSafeChannel.createMany({ data: channelIds.map((channelId) => ({ guildId, channelId })), skipDuplicates: true });
   return refresh(guildId);
 }

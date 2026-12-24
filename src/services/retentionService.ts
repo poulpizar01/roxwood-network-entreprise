@@ -15,7 +15,7 @@ import { logger } from "../utils/logger.js";
  *
  * Ne touche jamais `MonitoringSafeMovement` (ledger de stock des coffres) : contrairement a
  * `MonitoringEvent`, ces lignes sont sommees a la demande pour calculer le stock courant
- * (`monitoringSafeService.getItemStock`) — en supprimer sans d'abord figer un solde de report
+ * (`monitoringSafeService.enregistrerLogCoffre`) — en supprimer sans d'abord figer un solde de report
  * fausserait silencieusement le stock affiche. A traiter separement si besoin (ex: solde de
  * report mensuel), hors perimetre ici.
  */
@@ -34,6 +34,16 @@ async function purgeOldMonitoringEvents(): Promise<number> {
     where: { createdAt: { lt: daysAgo(MONITORING_EVENT_RETENTION_DAYS) } },
   });
   return count;
+}
+
+/** Journal des coffres : memes 90 jours, mais jamais un log qu'un site abonne n'a pas encore accepte. */
+export async function purgeOldSafeLogs(): Promise<number> {
+  return prisma.$executeRaw`
+    DELETE FROM "MonitoringSafeLog" l
+    WHERE l."createdAt" < ${daysAgo(MONITORING_EVENT_RETENTION_DAYS)}
+      AND (l."etat" = 'armurerie' OR NOT EXISTS (
+        SELECT 1 FROM "WebhookSubscription" s
+        WHERE s."guildId" = l."guildId" AND s."eventType" = 'monitoring.storage' AND s."enabled" AND s."coffreCurseur" < l."id"))`;
 }
 
 /**
@@ -80,6 +90,13 @@ export async function runRetentionJob(): Promise<void> {
     if (count > 0) logger.info(`Retention : ${count} MonitoringEvent(s) de plus de ${MONITORING_EVENT_RETENTION_DAYS}j supprime(s)`);
   } catch (error) {
     logger.error("Echec de la purge des MonitoringEvent", error);
+  }
+
+  try {
+    const count = await purgeOldSafeLogs();
+    if (count > 0) logger.info(`Retention : ${count} log(s) de coffre de plus de ${MONITORING_EVENT_RETENTION_DAYS}j supprime(s)`);
+  } catch (error) {
+    logger.error("Echec de la purge du journal des coffres", error);
   }
 
   try {

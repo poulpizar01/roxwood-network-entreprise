@@ -30,7 +30,7 @@ import { logger } from "../utils/logger.js";
  * texte libre echoue — voir le detail des motifs geres dans `monitoringParsers.ts`.
  */
 
-const WEBHOOK_EVENT_BY_TYPE: Record<MonitoringLogType, WebhookEventType> = {
+export const WEBHOOK_EVENT_BY_TYPE: Record<MonitoringLogType, WebhookEventType> = {
   SHIFT: "monitoring.duty",
   RECRUITMENT: "monitoring.recruitment",
   SAFE: "monitoring.storage",
@@ -57,7 +57,7 @@ async function trouverCible(message: Message<true>): Promise<Cible | null> {
  * comme un log de monitoring (que le parsing/les effets de bord aient reussi ou non) — dans
  * ce cas l'appelant doit s'arreter la, `false` sinon (laisser le traitement normal continuer).
  *
- * Salons de ventes et de factures : le message passe par la file du salon et fait avancer le curseur de
+ * Salons de ventes, de factures et de coffres : le message passe par la file du salon et fait avancer le curseur de
  * rattrapage (monitoringCursorService.ts) seulement une fois le site passe par l'acquittement.
  *
  * Toute la fonction est enveloppee dans un try/catch : `messageCreate` est un listener
@@ -138,13 +138,14 @@ async function traiterEmbeds(message: Message<true>, cible: Cible, rejeu: boolea
       logger.warn(`Log de monitoring ${type} non reconnu (guilde ${message.guildId}) : "${description}"`);
     }
 
-    await prisma.monitoringEvent.create({
+    const conserver = () => prisma.monitoringEvent.create({
       data: {
         guildId: message.guildId,
         type,
         rawFields: { ...fields, description, parsed: parsed ?? null },
       },
     });
+    if (!rejeu) await conserver();
 
     // Certains effets de bord calculent une donnee derivee utile au webhook sortant (ex: le
     // niveau de stock apres un mouvement de coffre) que le parsing seul ne peut pas connaitre
@@ -162,7 +163,9 @@ async function traiterEmbeds(message: Message<true>, cible: Cible, rejeu: boolea
       messageId: message.id,
       embedIndex,
       parsed: parsed ? { ...parsed, ...sideEffectExtra } : null,
-    });
+    }, null, !rejeu);
+    // relu toutes les 10 minutes tant que le site est en panne : conserve une fois accepte, pas a chaque essai
+    if (rejeu && acquitte) await conserver();
     envoye = true;
     if (!acquitte) nonAcquitte = true;
   }

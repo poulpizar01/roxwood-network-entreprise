@@ -132,8 +132,8 @@ export function staleRetriesWhere(subscriptionId: string, eventType: string, obj
  * acquittee : mise en file de relance, ou meme l'ecriture en file a echoue. Le curseur de rattrapage des salons de monitoring (monitoringCursorService.ts)
  * n'avance que sur `true`. Ne leve jamais d'exception.
  */
-function post(sub: { id: string; url: string; secret: string }, body: string, eventType: string, objectId: string | null = null): Promise<boolean> {
-  return suivre(postSuivi(sub, body, eventType, objectId));
+function post(sub: { id: string; url: string; secret: string }, body: string, eventType: string, objectId: string | null = null, relancer = true): Promise<boolean> {
+  return suivre(postSuivi(sub, body, eventType, objectId, relancer));
 }
 
 /**
@@ -175,7 +175,7 @@ export function suivre<T>(promesse: Promise<T>): Promise<T> {
   return promesse;
 }
 
-async function postSuivi(sub: { id: string; url: string; secret: string }, body: string, eventType: string, objectId: string | null): Promise<boolean> {
+async function postSuivi(sub: { id: string; url: string; secret: string }, body: string, eventType: string, objectId: string | null, relancer: boolean): Promise<boolean> {
   const generation = objectId === null ? 0 : generations.demarrer(cleEnvoi(sub.id, eventType, objectId));
   // Un nouvel etat complet de l'objet rend ses relances en attente obsoletes (sinon l'ancienne ecraserait la nouvelle).
   const stale = staleRetriesWhere(sub.id, eventType, objectId);
@@ -191,6 +191,8 @@ async function postSuivi(sub: { id: string; url: string; secret: string }, body:
     }
     return true;
   }
+
+  if (!relancer) return false;
 
   // Un envoi plus recent du meme objet a commence pendant celui-ci : sa version fait foi, pas de relance de l'ancienne.
   if (objectId !== null && !generations.estDerniere(cleEnvoi(sub.id, eventType, objectId), generation)) return false;
@@ -325,12 +327,14 @@ export async function arreterWebhooks(delaiMs: number): Promise<void> {
  * @param eventType - type d'evenement (voir `WebhookEventType`)
  * @param payload - donnees specifiques a l'evenement, serialisees telles quelles dans le body
  * @param objectId - id de l'objet porte par l'evenement (absence.updated, order.updated, recruitment.updated) : remplace ses relances en attente
+ * @param relancer - `false` au rattrapage : le message sera relu a la passe suivante, une relance en file ferait double emploi
  */
 export async function dispatchWebhook(
   guildId: string,
   eventType: WebhookEventType,
   payload: Record<string, unknown>,
-  objectId: string | null = null
+  objectId: string | null = null,
+  relancer = true
 ): Promise<boolean> {
   const subscriptions = await prisma.webhookSubscription.findMany({
     where: { guildId, eventType, enabled: true },
@@ -344,7 +348,7 @@ export async function dispatchWebhook(
   // dans la requete ne permettrait de les distinguer.
   const body = JSON.stringify({ guildId, eventType, payload, sentAt: new Date().toISOString() });
 
-  const reglees = await Promise.all(subscriptions.map((sub) => post(sub, body, eventType, objectId)));
+  const reglees = await Promise.all(subscriptions.map((sub) => post(sub, body, eventType, objectId, relancer)));
   return reglees.every(Boolean);
 }
 

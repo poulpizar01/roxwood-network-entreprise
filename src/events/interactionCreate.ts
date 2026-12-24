@@ -2395,7 +2395,7 @@ async function handleMonitoringSetChannelSelect(interaction: Interaction, type: 
     await interaction.update({ content: `<#${channelId}> est déjà un coffre supplémentaire : retirez-le d'abord, ou choisissez un autre salon.`, components: [] });
     return;
   }
-  await setMonitoringChannel(interaction.guildId, type, channelId);
+  await setMonitoringChannel(interaction.guildId, type, channelId, interaction.id);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
   await interaction.update({ content: `Salon ${MONITORING_TYPE_LABELS[type]} défini sur <#${channelId}>.`, components: [] });
 }
@@ -2445,7 +2445,7 @@ async function handleMonitoringAddExtraSafeSelect(interaction: Interaction): Pro
   const config = await getGuildConfig(interaction.guildId);
   const pris = interaction.values.filter((id) => config?.monitoringChannels.some((c) => c.channelId === id));
   const ajoutes = interaction.values.filter((id) => !pris.includes(id));
-  if (ajoutes.length > 0) await addExtraSafeChannels(interaction.guildId, ajoutes);
+  if (ajoutes.length > 0) await addExtraSafeChannels(interaction.guildId, ajoutes, interaction.id);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
   const salons = (ids: string[]) => ids.map((id) => `<#${id}>`).join(", ");
   await interaction.update({

@@ -23,7 +23,7 @@ export function comparerIds(a: string, b: string): number {
 
 /**
  * Position du curseur d'un salon, en memoire. `0n` = jamais rien traite.
- * Apres un echec, le curseur ne bouge plus jusqu'au prochain demarrage : les messages suivants sont quand meme
+ * Apres un echec, le curseur ne bouge plus jusqu'au prochain rattrapage : les messages suivants sont quand meme
  * traites et envoyes (ils ne sont pas retardes), mais le curseur ne peut pas depasser le message reste en suspens
  * — au rattrapage suivant ils seront rejoues, le site les ecarte.
  */

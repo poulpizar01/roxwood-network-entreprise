@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import type { Message } from "discord.js";
+import { Collection, type Client, type Message } from "discord.js";
 
 /**
  * Coffres sur une vraie base, ignore sans TEST_DATABASE_URL (base JETABLE, migrations appliquees : tout y est efface).
@@ -21,6 +21,8 @@ const { prisma } = await import("../src/db/prisma.js");
 const config = await import("../src/services/guildConfigService.js");
 const { createSubscription, removeSubscription } = await import("../src/services/webhookSubscriptionService.js");
 const { envoyerCoffres } = await import("../src/services/coffreEnvoi.js");
+const { rattraperTousLesSalons } = await import("../src/services/monitoringReplayService.js");
+const { purgeOldSafeLogs } = await import("../src/services/retentionService.js");
 const { ingestMonitoringMessage, traiterMessageSuivi } = await import("../src/services/monitoringService.js");
 
 let numero = 1_000_000_000_000_000_000n;
@@ -39,14 +41,14 @@ before(async () => {
   if (!url) return;
   await prisma.$executeRawUnsafe('TRUNCATE "GuildConfig", "MonitoringCursor", "MonitoringSafeLog" CASCADE');
   await config.setMonitoringJobId(GUILDE, JOB);
-  await config.setMonitoringChannel(GUILDE, "SAFE", COMMUN);
+  await config.setMonitoringChannel(GUILDE, "SAFE", COMMUN, "1");
 });
 after(() => prisma.$disconnect());
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Recu = { sentAt: string; payload: any };
 /** Faux site : `statut` se change en cours de test (0 : connexion coupee). */
-async function fauxSite() {
+async function fauxSite(type: "monitoring.storage" | "monitoring.sale" = "monitoring.storage") {
   const site = { statut: 200, recus: [] as Recu[], essais: 0, url: "", fermer: async () => {} };
   const serveur = createServer((req, res) => {
     const morceaux: Buffer[] = [];
@@ -60,7 +62,7 @@ async function fauxSite() {
   await new Promise<void>((ok) => serveur.listen(0, "127.0.0.1", ok));
   serveur.unref();
   site.url = `http://127.0.0.1:${(serveur.address() as AddressInfo).port}/`;
-  const { subscription } = await createSubscription(GUILDE, "monitoring.storage", site.url);
+  const { subscription } = await createSubscription(GUILDE, type, site.url);
   site.fermer = async () => { await removeSubscription(GUILDE, subscription.id); serveur.close(); serveur.closeAllConnections(); };
   return site;
 }
@@ -74,8 +76,8 @@ const depot = (n: number, coffre: string, position: string, plus: Record<string,
 
 test("coffres supplémentaires : deux salons lus en même temps, même sans entreprise définie", base, async () => {
   const [a, b] = ["900000000000000021", "900000000000000022"];
-  await config.addExtraSafeChannels(GUILDE, [a, b]);
-  await config.addExtraSafeChannels(GUILDE, [a]); // deja la : sans effet
+  await config.addExtraSafeChannels(GUILDE, [a, b], "1");
+  await config.addExtraSafeChannels(GUILDE, [a], "1"); // deja la : sans effet
   await config.setMonitoringJobId(GUILDE, null);
   const lus = await Promise.all([
     ingestMonitoringMessage(message(a, [{ description: "Jean Test a déposé 3x Eau" }])),
@@ -96,7 +98,7 @@ test("jeu d'essai : chaque log arrive au site dans le format commun, avec une su
   const { logs } = JSON.parse(readFileSync(new URL("./donnees/logs-coffres.json", import.meta.url), "utf8")) as
     { logs: { salon: string; message: { texte?: string; description?: string; champs?: Record<string, string>; horodatage: string | null }; attendu: { etat: string } }[] };
   const supplementaire = "900000000000000023";
-  await config.addExtraSafeChannels(GUILDE, [supplementaire]);
+  await config.addExtraSafeChannels(GUILDE, [supplementaire], "1");
   for (const { salon, message: m } of logs) {
     const champs = salon === "entreprise" ? { ...m.champs, jobId: JOB } : m.champs;
     await ingestMonitoringMessage(message(salon === "entreprise" ? COMMUN : supplementaire, [{ description: m.description ?? m.texte, champs, timestamp: m.horodatage }]));
@@ -234,5 +236,87 @@ test("armurerie : mêmes champs, corps figé en cas de panne, jamais renvoyée a
   await ingestMonitoringMessage(message(COMMUN, [cadre]));
   await envoyerCoffres(GUILDE);
   assert.equal(await prisma.webhookDeliveryAttempt.count({ where: { eventType: "monitoring.storage" } }), 1);
+  await site.fermer();
+});
+
+/** Faux Discord : les messages de chaque salon ; un salon absent est introuvable. */
+function fauxDiscord(salons: Record<string, Message<true>[]>) {
+  const lire = (id: string, { after = "0", limit }: { after?: string; limit: number }) => {
+    const tries = [...salons[id]].sort((x, y) => (BigInt(x.id) < BigInt(y.id) ? -1 : 1));
+    const page = after === "0" ? tries.slice(-limit) : tries.filter((m) => BigInt(m.id) > BigInt(after)).slice(0, limit);
+    return new Collection(page.map((m) => [m.id, m]));
+  };
+  return { user: {}, channels: { fetch: async (id: string) => salons[id] ? {
+    isDMBased: () => false, isTextBased: () => true, permissionsFor: () => ({ has: () => true }), messages: { fetch: async (o: { after?: string; limit: number }) => lire(id, o) },
+  } : null } } as unknown as Client<true>;
+}
+const curseur = async (channelId: string) => (await prisma.monitoringCursor.findUnique({ where: { guildId_channelId: { guildId: GUILDE, channelId } } }))?.lastMessageId;
+
+test("coupure : tout ce qui suit l'ajout du salon est relu une fois, même vieux et sans heure ; rien d'avant", base, async () => {
+  const site = await fauxSite();
+  const salon = "900000000000000024";
+  const vieux = { createdAt: new Date("2026-10-01T10:00:00Z"), createdTimestamp: Date.parse("2026-10-01T10:00:00Z") };
+  const log = (n: number) => message(salon, [{ description: `Jean Test a déposé ${n}x Eau` }], vieux);
+  const avant = log(1);
+  await config.addExtraSafeChannels(GUILDE, [salon], String((numero += 1000n)));
+  const pendant = Array.from({ length: 230 }, (_, i) => log(i + 2));
+  const discord = fauxDiscord({ [salon]: [avant, ...pendant], [COMMUN]: [] });
+  await ingestMonitoringMessage(pendant[229]); // recu en direct avant la relecture : ne doit pas masquer les autres
+  await rattraperTousLesSalons(discord);
+  await envoyerCoffres(GUILDE);
+  await rattraperTousLesSalons(discord);
+  await envoyerCoffres(GUILDE);
+  assert.deepEqual(site.recus.map((r) => r.payload.mouvement.quantite).sort((x, y) => x - y), pendant.map((_, i) => i + 2));
+  assert.deepEqual(site.recus.map((r) => r.payload.mouvement.suite), pendant.map((_, i) => i + 1));
+  assert.equal(site.recus[1].payload.mouvement.date, "2026-10-01T10:00:00.000Z");
+  assert.equal(await curseur(salon), BigInt(pendant[229].id));
+
+  // salon illisible : un message en direct n'avance pas le curseur, ce qui manque est relu au retour
+  await rattraperTousLesSalons(fauxDiscord({ [COMMUN]: [] }));
+  const [manque, direct] = [log(500), log(501)];
+  await ingestMonitoringMessage(direct);
+  assert.equal(await curseur(salon), BigInt(pendant[229].id));
+  await rattraperTousLesSalons(fauxDiscord({ [salon]: [avant, ...pendant, manque, direct], [COMMUN]: [] }));
+  await envoyerCoffres(GUILDE);
+  assert.deepEqual(site.recus.slice(230).map((r) => r.payload.mouvement.quantite), [501, 500]);
+  assert.equal(await curseur(salon), BigInt(direct.id));
+  await site.fermer();
+});
+
+test("ventes : refusées par un site en panne, elles repartent à la passe suivante sans s'empiler", base, async () => {
+  const salon = "900000000000000030";
+  const site = await fauxSite("monitoring.sale");
+  await config.setMonitoringChannel(GUILDE, "SALE", salon, "1");
+  const maintenant = { createdAt: new Date(), createdTimestamp: Date.now() };
+  const vente = () => message(salon, [{ description: "vente", champs: { jobId: JOB }, timestamp: new Date().toISOString() }], maintenant);
+  const premiere = vente();
+  await rattraperTousLesSalons(fauxDiscord({ [salon]: [premiere], [COMMUN]: [] })); // depart
+  const m = vente();
+  const discord = fauxDiscord({ [salon]: [premiere, m], [COMMUN]: [] });
+  site.statut = 503;
+  await rattraperTousLesSalons(discord);
+  await rattraperTousLesSalons(discord);
+  assert.deepEqual([site.essais, await prisma.webhookDeliveryAttempt.count({ where: { eventType: "monitoring.sale" } })], [2, 0]);
+  site.statut = 200;
+  await rattraperTousLesSalons(discord);
+  await rattraperTousLesSalons(discord);
+  assert.deepEqual(site.recus.map((r) => r.payload.messageId), [m.id]);
+  assert.equal(await prisma.monitoringEvent.count({ where: { guildId: GUILDE, type: "SALE" } }), 1);
+  await site.fermer();
+});
+
+test("purge du journal : jamais un log qu'un site n'a pas encore accepté", base, async () => {
+  const site = await fauxSite();
+  site.statut = 503;
+  await ingestMonitoringMessage(message(COMMUN, [depot(1, "951", "9, 5, 1")]));
+  await envoyerCoffres(GUILDE);
+  await prisma.monitoringSafeLog.updateMany({ data: { createdAt: new Date("2026-01-01") } });
+  await purgeOldSafeLogs();
+  assert.equal(await prisma.monitoringSafeLog.count(), 1);
+  site.statut = 200;
+  await envoyerCoffres(GUILDE);
+  assert.equal(site.recus.length, 1);
+  await purgeOldSafeLogs();
+  assert.equal(await prisma.monitoringSafeLog.count(), 0);
   await site.fermer();
 });
