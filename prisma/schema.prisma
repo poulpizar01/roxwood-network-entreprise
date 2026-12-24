@@ -91,6 +91,7 @@ model GuildConfig {
   absenceRequests      AbsenceRequest[]
   recruitmentQuestions RecruitmentQuestion[]
   monitoringChannels   MonitoringChannelConfig[]
+  extraSafeChannels    MonitoringExtraSafeChannel[]
   monitoringEvents     MonitoringEvent[]
   monitoringSafes      MonitoringSafe[]
   sheetSyncs           SheetSync[]
@@ -553,6 +554,18 @@ model MonitoringChannelConfig {
   guildConfig GuildConfig @relation(fields: [guildId], references: [guildId])
 
   @@unique([guildId, type])
+}
+
+/// Coffre supplementaire (hors coffres d'entreprise) : un salon Discord par coffre, autant que voulu. Ses logs ne
+/// portent pas de jobId : le salon seul dit a qui ils appartiennent, d'ou une table a part de MonitoringChannelConfig.
+model MonitoringExtraSafeChannel {
+  channelId String   @id
+  guildId   String
+  createdAt DateTime @default(now())
+
+  guildConfig GuildConfig @relation(fields: [guildId], references: [guildId])
+
+  @@index([guildId])
 }
 
 /// Types de logs webhook FiveM surveilles par le monitoring.

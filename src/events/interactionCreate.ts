@@ -81,7 +81,9 @@ import {
 import {
   clearAbsenceReviewChannel,
   clearCategoryForType,
+  addExtraSafeChannels,
   clearMonitoringChannel,
+  removeExtraSafeChannel,
   clearRecruitmentAcceptedCategory,
   clearRecruitmentAcceptedRole,
   clearRecruitmentStatusChannel,
@@ -2310,7 +2312,7 @@ async function handlePanelMonitoringClearJobId(interaction: Interaction): Promis
 
   await setMonitoringJobId(interaction.guildId, null);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
-  await interaction.reply({ content: "Entreprise (jobId) retirée : le monitoring est désactivé.", ephemeral: true });
+  await interaction.reply({ content: "Entreprise (jobId) retirée : le monitoring est désactivé, sauf les coffres supplémentaires.", ephemeral: true });
 }
 
 /** Clic sur "Retirer le rôle en service" : retire directement. */
@@ -2389,6 +2391,10 @@ async function handleMonitoringSetChannelSelect(interaction: Interaction, type: 
     return;
   }
   const channelId = interaction.values[0];
+  if ((await getGuildConfig(interaction.guildId))?.extraSafeChannels.some((c) => c.channelId === channelId)) {
+    await interaction.update({ content: `<#${channelId}> est déjà un coffre supplémentaire : retirez-le d'abord, ou choisissez un autre salon.`, components: [] });
+    return;
+  }
   await setMonitoringChannel(interaction.guildId, type, channelId);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
   await interaction.update({ content: `Salon ${MONITORING_TYPE_LABELS[type]} défini sur <#${channelId}>.`, components: [] });
@@ -2409,6 +2415,84 @@ async function handlePanelMonitoringClearChannel(interaction: Interaction, type:
   await clearMonitoringChannel(interaction.guildId, type);
   await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
   await interaction.reply({ content: `Salon ${MONITORING_TYPE_LABELS[type]} retiré.`, ephemeral: true });
+}
+
+/** Clic sur "Ajouter un coffre supplémentaire" : menu natif des salons, plusieurs a la fois (un salon = un coffre). */
+async function handlePanelMonitoringAddExtraSafe(interaction: Interaction): Promise<void> {
+  if (!interaction.isButton()) return;
+  if (!(await isGuildManager(interaction))) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
+  const select = new ChannelSelectMenuBuilder()
+    .setCustomId("panel:monitoring:add-extra-safe-select")
+    .setPlaceholder("Choisir un ou plusieurs salons")
+    .setMaxValues(25)
+    .addChannelTypes(ChannelType.GuildText);
+  await interaction.reply({
+    content: "Un salon par coffre : choisissez ceux où arrivent les logs de vos coffres supplémentaires.",
+    components: [new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(select)],
+    ephemeral: true,
+  });
+}
+
+async function handleMonitoringAddExtraSafeSelect(interaction: Interaction): Promise<void> {
+  if (!interaction.isChannelSelectMenu() || !interaction.guildId || !interaction.channelId) return;
+  if (!(await isGuildManager(interaction))) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
+  const config = await getGuildConfig(interaction.guildId);
+  const pris = interaction.values.filter((id) => config?.monitoringChannels.some((c) => c.channelId === id));
+  const ajoutes = interaction.values.filter((id) => !pris.includes(id));
+  if (ajoutes.length > 0) await addExtraSafeChannels(interaction.guildId, ajoutes);
+  await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
+  const salons = (ids: string[]) => ids.map((id) => `<#${id}>`).join(", ");
+  await interaction.update({
+    content: [
+      ajoutes.length > 0 && `Coffre(s) supplémentaire(s) suivi(s) : ${salons(ajoutes)}.`,
+      pris.length > 0 && `Non ajouté(s), ces salons servent déjà à un autre type de log : ${salons(pris)}.`,
+    ].filter(Boolean).join("\n"),
+    components: [],
+  });
+}
+
+/** Clic sur "Retirer un coffre supplémentaire" : listes de 25 (limite Discord), 5 au plus par message. */
+async function handlePanelMonitoringRemoveExtraSafe(interaction: Interaction): Promise<void> {
+  if (!interaction.isButton() || !interaction.guildId) return;
+  if (!(await isGuildManager(interaction))) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
+  const salons = (await getGuildConfig(interaction.guildId))?.extraSafeChannels ?? [];
+  if (salons.length === 0) {
+    await interaction.reply({ content: "Aucun coffre supplémentaire configuré.", ephemeral: true });
+    return;
+  }
+  // shortcut: 125 salons proposes au plus, a paginer si un serveur en a davantage
+  const rows = Array.from({ length: Math.min(Math.ceil(salons.length / 25), 5) }, (_, i) =>
+    new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`panel:monitoring:remove-extra-safe-select:${i}`)
+        .setPlaceholder("Choisir un coffre à retirer")
+        .addOptions(salons.slice(i * 25, (i + 1) * 25).map(({ channelId }) => ({
+          label: `#${interaction.guild?.channels.cache.get(channelId)?.name ?? `salon supprimé (${channelId})`}`.slice(0, 100),
+          value: channelId,
+        })))
+    )
+  );
+  await interaction.reply({ components: rows, ephemeral: true });
+}
+
+async function handleMonitoringRemoveExtraSafeSelect(interaction: Interaction): Promise<void> {
+  if (!interaction.isStringSelectMenu() || !interaction.guildId || !interaction.channelId) return;
+  if (!(await isGuildManager(interaction))) {
+    await interaction.reply({ content: NOT_GUILD_MANAGER_MESSAGE, ephemeral: true });
+    return;
+  }
+  await removeExtraSafeChannel(interaction.guildId, interaction.values[0]);
+  await refreshMonitoringPanelMessage(interaction.client, interaction.guildId, interaction.channelId);
+  await interaction.update({ content: "Coffre supplémentaire retiré : son salon n'est plus lu.", components: [] });
 }
 
 /**
@@ -2784,6 +2868,8 @@ export async function onInteractionCreate(interaction: Interaction): Promise<voi
           interaction.customId.slice("panel:monitoring:clear-channel:".length) as MonitoringLogType
         );
       }
+      if (interaction.customId === "panel:monitoring:add-extra-safe") return await handlePanelMonitoringAddExtraSafe(interaction);
+      if (interaction.customId === "panel:monitoring:remove-extra-safe") return await handlePanelMonitoringRemoveExtraSafe(interaction);
       if (interaction.customId === "panel:monitoring:add-webhook") return await handlePanelMonitoringAddWebhook(interaction);
       if (interaction.customId === "panel:monitoring:remove-webhook") return await handlePanelMonitoringRemoveWebhook(interaction);
       if (interaction.customId === "panel:monitoring:sync-sheet") return await handlePanelMonitoringSyncSheet(interaction);
@@ -2798,6 +2884,7 @@ export async function onInteractionCreate(interaction: Interaction): Promise<voi
       if (interaction.customId === "panel:recruitment:set-status-channel-select") return await handleRecruitmentSetStatusChannelSelect(interaction);
       if (interaction.customId === "panel:recruitment:set-accepted-category-select") return await handleRecruitmentSetAcceptedCategorySelect(interaction);
       if (interaction.customId === "panel:absences:set-review-channel-select") return await handlePanelAbsencesSetReviewChannelSelect(interaction);
+      if (interaction.customId === "panel:monitoring:add-extra-safe-select") return await handleMonitoringAddExtraSafeSelect(interaction);
       if (interaction.customId.startsWith("panel:monitoring:set-channel-select:")) {
         return await handleMonitoringSetChannelSelect(
           interaction,
@@ -2841,6 +2928,7 @@ export async function onInteractionCreate(interaction: Interaction): Promise<voi
       if (interaction.customId === "panel:service:remove-field-select") return await handleServiceRemoveFieldSelect(interaction);
       if (interaction.customId === "panel:recruitment:add-question-style") return await handleRecruitmentAddQuestionStyle(interaction);
       if (interaction.customId === "panel:recruitment:remove-question-select") return await handleRecruitmentRemoveQuestionSelect(interaction);
+      if (interaction.customId.startsWith("panel:monitoring:remove-extra-safe-select:")) return await handleMonitoringRemoveExtraSafeSelect(interaction);
       if (interaction.customId === "panel:monitoring:add-webhook-type") return await handleMonitoringAddWebhookType(interaction);
       if (interaction.customId === "panel:monitoring:remove-webhook-select") return await handleMonitoringRemoveWebhookSelect(interaction);
       if (interaction.customId === "panel:monitoring:sync-sheet-select") return await handleMonitoringSyncSheetSelect(interaction);

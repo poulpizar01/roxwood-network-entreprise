@@ -57,7 +57,7 @@ export function lireLogCoffre({ salon, texte, champs = {} }: LogCoffre): Mouveme
 export type SafeParseResult = { direction: "in" | "out"; quantity: number; itemLabel: string };
 
 /** Forme historique (`parsed` du webhook sortant et registre du bot), tiree de la meme lecture. */
-export function parseSafe(description: string): SafeParseResult | null {
-  const { objet, sens, quantite } = lireLogCoffre({ salon: "entreprise", texte: description });
+export function parseSafe(description: string, salon: LogCoffre["salon"] = "entreprise"): SafeParseResult | null {
+  const { objet, sens, quantite } = lireLogCoffre({ salon, texte: description });
   return objet && quantite ? { direction: sens === "entree" ? "in" : "out", quantity: quantite, itemLabel: objet.nom } : null;
 }

@@ -1,5 +1,5 @@
 import type { Message } from "discord.js";
-import type { MonitoringChannelConfig, MonitoringLogType } from "@prisma/client";
+import type { MonitoringLogType } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { getGuildConfig } from "./guildConfigService.js";
 import { findLatestRecruitmentTicketByOpener } from "./ticketService.js";
@@ -37,14 +37,17 @@ const WEBHOOK_EVENT_BY_TYPE: Record<MonitoringLogType, WebhookEventType> = {
   SALE: "monitoring.sale",
 };
 
-type Cible = { config: NonNullable<Awaited<ReturnType<typeof getGuildConfig>>>; channelConfig: MonitoringChannelConfig };
+type Cible = { config: NonNullable<Awaited<ReturnType<typeof getGuildConfig>>>; type: MonitoringLogType; supplementaire: boolean };
 
 /** Config du serveur et salon de monitoring d'un message ; null s'il n'est pas dans un salon surveille. */
 async function trouverCible(message: Message<true>): Promise<Cible | null> {
   const config = await getGuildConfig(message.guildId);
-  if (!config || !config.monitoringJobId) return null;
+  if (!config) return null;
+  // coffre supplementaire : ses logs n'ont pas de jobId, il se lit meme sans entreprise definie
+  if (config.extraSafeChannels.some((c) => c.channelId === message.channelId)) return { config, type: "SAFE", supplementaire: true };
+  if (!config.monitoringJobId) return null;
   const channelConfig = config.monitoringChannels.find((c) => c.channelId === message.channelId);
-  return channelConfig ? { config, channelConfig } : null;
+  return channelConfig ? { config, type: channelConfig.type, supplementaire: false } : null;
 }
 
 /**
@@ -72,7 +75,7 @@ export async function ingestMonitoringMessage(message: Message<true>): Promise<b
       return false;
     }
 
-    if (TYPES_SUIVIS.has(cible.channelConfig.type)) {
+    if (TYPES_SUIVIS.has(cible.type)) {
       await suivreMessage(message.guildId, message.channelId, message.id, () => traiterEmbeds(message, cible, false));
     } else {
       // Meme file par salon pour tous les types : fin/prise de service et mouvements de coffre gardent leur ordre.
@@ -102,7 +105,7 @@ export async function traiterMessageSuivi(message: Message<true>, rejeu: boolean
  * Traite tous les embeds d'un message. Sort : "ignore" si aucun n'est du bon metier, "echec" si un envoi n'a pas
  * ete acquitte par le site (une exception, elle, remonte a l'appelant), sinon "ok".
  */
-async function traiterEmbeds(message: Message<true>, { config, channelConfig }: Cible, rejeu: boolean): Promise<Issue> {
+async function traiterEmbeds(message: Message<true>, { config, type, supplementaire }: Cible, rejeu: boolean): Promise<Issue> {
   let envoye = false;
   let nonAcquitte = false;
 
@@ -120,22 +123,22 @@ async function traiterEmbeds(message: Message<true>, { config, channelConfig }: 
     // retard de plusieurs minutes apres une panne reseau (le webhook est retente jusqu'a 30 min plus tard).
     if (embed.timestamp) fields.logTimestamp = embed.timestamp;
 
-    if (fields.jobId !== config.monitoringJobId) continue;
+    if (!supplementaire && fields.jobId !== config.monitoringJobId) continue;
 
     if (rejeu && !embed.timestamp) {
       logger.warn(`Rattrapage : embed sans horodatage ignore (message ${message.id}) — le site ne pourrait pas le dedoublonner`);
       continue;
     }
 
-    const parsed = parseByType(channelConfig.type, description);
+    const parsed = supplementaire ? parseSafe(description, "supplementaire") : parseByType(type, description);
     if (!parsed) {
-      logger.warn(`Log de monitoring ${channelConfig.type} non reconnu (guilde ${message.guildId}) : "${description}"`);
+      logger.warn(`Log de monitoring ${type} non reconnu (guilde ${message.guildId}) : "${description}"`);
     }
 
     await prisma.monitoringEvent.create({
       data: {
         guildId: message.guildId,
-        type: channelConfig.type,
+        type,
         rawFields: { ...fields, description, parsed: parsed ?? null },
       },
     });
@@ -146,10 +149,10 @@ async function traiterEmbeds(message: Message<true>, { config, channelConfig }: 
     // separe, le recepteur externe n'a qu'un seul endroit a regarder pour les donnees calculees.
     let sideEffectExtra: Record<string, unknown> | undefined;
     if (parsed) {
-      sideEffectExtra = await applySideEffect(message, config, channelConfig.type, fields, parsed);
+      sideEffectExtra = await applySideEffect(message, config, type, fields, parsed);
     }
 
-    const acquitte = await dispatchWebhook(message.guildId, WEBHOOK_EVENT_BY_TYPE[channelConfig.type], {
+    const acquitte = await dispatchWebhook(message.guildId, WEBHOOK_EVENT_BY_TYPE[type], {
       ...fields,
       description,
       // Identite stable du log (meme message, meme rang = memes valeurs au rejeu) : le site s'en sert pour distinguer deux logs identiques a la seconde.

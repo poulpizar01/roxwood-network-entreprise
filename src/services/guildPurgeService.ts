@@ -71,6 +71,7 @@ async function purgeGuild(guildId: string, cutoff: Date): Promise<boolean> {
     prisma.panelMessage.deleteMany({ where: { guildId } }),
     prisma.absenceRequest.deleteMany({ where: { guildId } }),
     prisma.monitoringChannelConfig.deleteMany({ where: { guildId } }),
+    prisma.monitoringExtraSafeChannel.deleteMany({ where: { guildId } }),
     prisma.monitoringEvent.deleteMany({ where: { guildId } }),
     prisma.monitoringSafe.deleteMany({ where: { guildId } }),
     prisma.monitoringCursor.deleteMany({ where: { guildId } }),

@@ -2,6 +2,7 @@ import {
   Prisma,
   type GuildConfig,
   type MonitoringChannelConfig,
+  type MonitoringExtraSafeChannel,
   type MonitoringLogType,
   type TicketCategoryConfig,
   type TicketType,
@@ -26,6 +27,7 @@ import { supprimerCurseur } from "./monitoringCursorService.js";
 type GuildConfigWithCategories = GuildConfig & {
   ticketCategories: TicketCategoryConfig[];
   monitoringChannels: MonitoringChannelConfig[];
+  extraSafeChannels: MonitoringExtraSafeChannel[];
 };
 
 /**
@@ -46,7 +48,7 @@ export async function getGuildConfig(guildId: string): Promise<GuildConfigWithCa
 
   const config = await prisma.guildConfig.findUnique({
     where: { guildId },
-    include: { ticketCategories: true, monitoringChannels: true },
+    include: { ticketCategories: true, monitoringChannels: true, extraSafeChannels: true },
   });
   // Ne pas ecraser une config creee entre-temps par ensureGuildConfig pendant la lecture.
   if (config || !cache.has(guildId)) cache.set(guildId, config);
@@ -90,7 +92,7 @@ async function ensureGuildConfig(guildId: string): Promise<GuildConfigWithCatego
       where: { guildId },
       create: { guildId },
       update: {},
-      include: { ticketCategories: true, monitoringChannels: true },
+      include: { ticketCategories: true, monitoringChannels: true, extraSafeChannels: true },
     });
     cache.set(guildId, config);
     return config;
@@ -106,7 +108,7 @@ async function ensureGuildConfig(guildId: string): Promise<GuildConfigWithCatego
 async function refresh(guildId: string): Promise<GuildConfigWithCategories> {
   const config = await prisma.guildConfig.findUniqueOrThrow({
     where: { guildId },
-    include: { ticketCategories: true, monitoringChannels: true },
+    include: { ticketCategories: true, monitoringChannels: true, extraSafeChannels: true },
   });
   cache.set(guildId, config);
   return config;
@@ -362,6 +364,21 @@ export async function setMonitoringChannel(
     create: { guildId, type, channelId },
     update: { channelId },
   });
+  return refresh(guildId);
+}
+
+/** Ajoute des coffres supplementaires (un salon par coffre) ; un salon deja ajoute est laisse tel quel. */
+export async function addExtraSafeChannels(guildId: string, channelIds: string[]): Promise<GuildConfigWithCategories> {
+  await ensureGuildConfig(guildId);
+  await prisma.monitoringExtraSafeChannel.createMany({ data: channelIds.map((channelId) => ({ guildId, channelId })), skipDuplicates: true });
+  return refresh(guildId);
+}
+
+/** Retire un coffre supplementaire : son salon n'est plus lu. */
+export async function removeExtraSafeChannel(guildId: string, channelId: string): Promise<GuildConfigWithCategories> {
+  await ensureGuildConfig(guildId);
+  await prisma.monitoringExtraSafeChannel.deleteMany({ where: { guildId, channelId } });
+  await supprimerCurseur(guildId, channelId);
   return refresh(guildId);
 }
 

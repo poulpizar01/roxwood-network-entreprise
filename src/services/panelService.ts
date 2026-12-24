@@ -461,6 +461,10 @@ export async function buildMonitoringPanelEmbed(guildId: string): Promise<EmbedB
     })
     .join("\n");
 
+  const extraSafesText = config?.extraSafeChannels.length
+    ? joinLinesWithin(config.extraSafeChannels.map((c) => `<#${c.channelId}>`))
+    : "Aucun. Un salon par coffre, sans limite de nombre.";
+
   const webhooksText = subscriptions.length
     ? joinLinesWithin(subscriptions.map((s) => `\`${describeSubscription(s)}\` → ${s.url.slice(0, 60)} (${s.enabled ? "actif" : "inactif"})`))
     : "Aucun webhook configuré.";
@@ -472,6 +476,7 @@ export async function buildMonitoringPanelEmbed(guildId: string): Promise<EmbedB
       { name: "Entreprise (jobId)", value: config?.monitoringJobId?.trim() || "Non configuré", inline: true },
       { name: "Rôle \"en service\"", value: config?.onDutyRoleId ? `<@&${config.onDutyRoleId}>` : "Non configuré", inline: true },
       { name: "Salons surveillés", value: channelsText },
+      { name: "Coffres supplémentaires", value: extraSafesText },
       { name: "Webhooks sortants", value: webhooksText }
     );
 
@@ -527,7 +532,12 @@ export function buildMonitoringPanelRows(
     new ButtonBuilder().setCustomId("panel:monitoring:remove-sync").setLabel("Retirer une synchronisation").setStyle(ButtonStyle.Danger)
   );
 
-  return [row1, row2, row3, row4];
+  const row5 = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId("panel:monitoring:add-extra-safe").setLabel("Ajouter un coffre supplémentaire").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("panel:monitoring:remove-extra-safe").setLabel("Retirer un coffre supplémentaire").setStyle(ButtonStyle.Danger)
+  );
+
+  return [row1, row2, row5, row3, row4];
 }
 
 /**

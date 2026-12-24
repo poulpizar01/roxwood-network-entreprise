@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PermissionFlagsBits } from "discord.js";
 import { MAX_DB_INT, checkAssignableRole, parseBoundedInt, parseTruckCapacityKg } from "../src/services/guildConfigService.js";
-import { packCatalogFields } from "../src/services/panelService.js";
+import { buildMonitoringPanelRows, packCatalogFields } from "../src/services/panelService.js";
 
 test("parseBoundedInt : chiffres seuls, espaces tolérés, borné", () => {
   assert.equal(parseBoundedInt("42"), 42);
@@ -71,4 +71,12 @@ test("isPanelAdmin : vrai seulement si un rôle du membre est désigné", async 
   assert.equal(isPanelAdmin(config, ["x"]), false);
   assert.equal(isPanelAdmin({ panelAdminRoleIds: [] } as Parameters<typeof isPanelAdmin>[0], ["r1"]), false);
   assert.equal(isPanelAdmin(null, ["r1"]), false);
+});
+
+test("panneau Monitoring : 5 rangées de 5 boutons au plus (limite Discord), identifiants uniques", () => {
+  const rows = buildMonitoringPanelRows(null).map((r) => r.toJSON().components);
+  assert.ok(rows.length <= 5 && rows.every((r) => r.length <= 5));
+  const ids = rows.flat().map((b) => (b as { custom_id: string }).custom_id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.includes("panel:monitoring:add-extra-safe") && ids.includes("panel:monitoring:remove-extra-safe"));
 });
