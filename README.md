@@ -80,7 +80,7 @@ Chaque message dédié (sauf le message racine) porte une réaction 🗑️ pos�
 ## Commandes slash restantes
 
 - `/config set-panel-channel <channel>` — salon du panneau d'administration (voir ci-dessus).
-- `/config panel-role-add <role>` / `panel-role-remove <role>` / `panel-role-list` — rôles autorisés, en plus de « Gérer le serveur », aux actions sensibles du panneau (voir ci-dessous). Seuls `panel-role-add` et `panel-role-remove` sont réservés à « Gérer le serveur » ; `set-panel-channel` et `panel-role-list` sont aussi ouverts aux rôles désignés. @everyone est refusé, 25 rôles au plus. `/config` et `/stats` restent masqués aux membres sans « Gérer le serveur » : pour qu'un rôle désigné les voie, l'ouvrir dans Paramètres du serveur → Intégrations → le bot.
+- `/config panel-role-add <role>` / `panel-role-remove <role>` / `panel-role-list` — rôles autorisés, en plus de « Gérer le serveur », aux actions sensibles du panneau (voir ci-dessous). Seuls `panel-role-add` et `panel-role-remove` sont réservés à « Gérer le serveur » ; `set-panel-channel` et `panel-role-list` sont aussi ouverts aux rôles désignés. @everyone est refusé, 25 rôles au plus. `/config` est visible par tous, mais le bot refuse les membres non autorisés. `/stats` reste masqué aux membres sans « Gérer le serveur » : pour qu'un rôle désigné le voie, l'ouvrir dans Paramètres du serveur → Intégrations → le bot.
 - `/absence` — déclare une absence (accessible à tout le monde, voir section Absences).
 - `/stats overview` — tickets ouverts/fermés, temps de réponse moyen. Réservé à « Gérer le serveur » ou à un rôle désigné par `/config panel-role-add`, réponse éphémère.
 

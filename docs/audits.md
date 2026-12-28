@@ -60,7 +60,7 @@ Cherche :
 - les effets automatiques déclenchés par le contenu d'un message (log « embauche » → candidature acceptée → rôle d'acceptation) : qui peut poster ce message, et un auteur autre que le webhook FiveM est-il écarté ;
 - la réaction 🗑️ : qui peut supprimer un message de panneau, sur quels messages elle agit (message racine exclu, messages qui ne sont pas des panneaux), réaction posée par le bot lui-même ;
 - la suppression automatique des messages d'autres bots dans un ticket : message porteur d'un bouton ou d'un menu supprimé quand même, message d'un humain supprimé ;
-- /config : setDefaultMemberPermissions(ManageGuild) est seulement un réglage par défaut modifiable par les admins du serveur ; une action sensible qui ne revérifie pas la permission dans execute ;
+- /config : visible par tous (pas de setDefaultMemberPermissions), le contrôle dans execute est donc le seul verrou ; une action sensible qui ne revérifie pas la permission dans execute ;
 - les messages éphémères qui contiennent un secret (secret de webhook, lien de Google Sheet) : bien éphémères, jamais renvoyés dans un message public ni dans un journal.
 ```
 

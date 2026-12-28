@@ -4,18 +4,17 @@ import { MAX_PANEL_ADMIN_ROLES, canAdministerPanel, getGuildConfig, setPanelChan
 import { refreshRootPanelMessage } from "../services/panelService.js";
 
 /**
- * `/config` : commande d'administration (reservee `ManageGuild`). La majorite des reglages
+ * `/config` : commande d'administration, visible par tous mais droits verifies dans `execute`. La majorite des reglages
  * (categories de tickets, roles de gestion, catalogue, recrutement...) se font via le
  * panneau par boutons (voir `panelService.ts`, `interactionCreate.ts` prefixe `panel:`) ;
  * `set-panel-channel` designe le salon qui l'accueille ; `panel-role-*` designent les roles qui,
- * en plus de « Gerer le serveur », peuvent faire les actions sensibles du panneau. Ces sous-commandes
- * restent reservees a « Gerer le serveur » (jamais a un role designe : sinon il pourrait se donner des pouvoirs).
+ * en plus de « Gerer le serveur », peuvent faire les actions sensibles du panneau. `panel-role-add`
+ * et `panel-role-remove` restent reservees a « Gerer le serveur » (jamais a un role designe : sinon il pourrait se donner des pouvoirs).
  */
 export const configCommand: Command = {
   data: new SlashCommandBuilder()
     .setName("config")
     .setDescription("Configurer la sur-couche de tickets pour ce serveur")
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((sub) =>
       sub
         .setName("set-panel-channel")
@@ -45,7 +44,7 @@ export const configCommand: Command = {
   async execute(interaction) {
     if (!interaction.inGuild()) return;
     const sub = interaction.options.getSubcommand();
-    // Revérifié ici : un admin peut ouvrir /config à un autre rôle dans Intégrations, sans lui donner « Gérer le serveur ».
+    // Seul contrôle d'accès : /config est visible par tous, Discord ne connaît pas les rôles désignés.
     // Le salon du panneau et la liste des rôles sont ouverts aux rôles désignés ; les ajouts/retraits de rôles restent à « Gérer le serveur ».
     const openToPanelRoles = sub === "set-panel-channel" || sub === "panel-role-list";
     const allowed = openToPanelRoles
