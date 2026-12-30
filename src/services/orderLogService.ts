@@ -287,7 +287,7 @@ export async function sendInvoiceForOrder(
     guildName = guild.name;
     if (ticket.openerId) {
       try {
-        const member = await guild.members.fetch(ticket.openerId);
+        const member = await guild.members.fetch({ user: ticket.openerId, force: true });
         customerLabel = member.displayName;
       } catch {
         // membre introuvable (parti du serveur) : on garde le libelle par defaut
