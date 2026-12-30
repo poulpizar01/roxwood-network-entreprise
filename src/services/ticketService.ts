@@ -34,7 +34,7 @@ async function guessOpenerId(channel: NonThreadGuildBasedChannel, categoryId: st
   const config = await getGuildConfig(channel.guildId);
   const candidats = await Promise.all(
     ids.map(async (id) => {
-      const member = await channel.guild.members.fetch(id).catch(() => null);
+      const member = await channel.guild.members.fetch({ user: id, force: true }).catch(() => null);
       return {
         id,
         // membre introuvable (parti) : on ne peut pas le verifier, on le garde comme candidat
